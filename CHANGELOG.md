@@ -12,6 +12,14 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-13
+
+A feature release. The vault format (v4), the crypto and the key-derivation paths are
+unchanged from 0.6.2. 0.6.2 reads a vault saved by 0.7.0 and ignores the new field; like
+every release since 0.6.0, it will not write to a vault saved by a newer one, so editing
+such a vault needs 0.7.0 or later. 0.7.0 opens a 0.6.2 vault and takes the usual safety
+copy before its first change.
+
 ### Added
 
 - **Config shows when the vault was last updated.** The time is stored inside the encrypted
