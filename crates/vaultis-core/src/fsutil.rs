@@ -47,9 +47,6 @@ pub(crate) fn rand_suffix() -> Result<String, CryptoError> {
     Ok(crypto::random_bytes::<8>()?.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-// Each of these is defined twice: the `#[cfg(unix)]` version is compiled on unix, the
-// `#[cfg(not(unix))]` no-op everywhere else, so callers never need to branch.
-
 /// Best-effort owner-only (0700) permissions on a directory; errors are ignored.
 /// `pub` (re-exported as `vault::harden_dir`) for the CLI and the GUI.
 #[cfg(unix)]

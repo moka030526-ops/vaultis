@@ -68,9 +68,7 @@ pub fn history_stats(vault: &Vault, cutoff: Option<i64>, drop_all: bool) -> usiz
 }
 
 /// Apply the history trim to one record collection; returns entries removed.
-// Generic over any `Record` (uses its `history_mut` accessor). `&mut [R]` borrows
-// the caller's Vec as a mutable slice. `retain` keeps only matching elements,
-// dropping (and zeroizing) the rest in place.
+// Removed history entries are dropped in place, which zeroizes them.
 pub(super) fn trim_histories<R: Record>(list: &mut [R], cutoff: Option<i64>, drop_all: bool) -> usize {
     let mut removed = 0;
     for rec in list.iter_mut() {
@@ -88,11 +86,6 @@ pub(super) fn trim_histories<R: Record>(list: &mut [R], cutoff: Option<i64>, dro
 
 /// A single timestamped audit record. Pushed onto a record's history on every
 /// edit, or onto the vault-level audit / volume upload log.
-// `#[derive(...)]` auto-implements these traits for the struct below:
-//   Serialize/Deserialize -> can be encoded to/from disk bytes,
-//   Clone -> can be deep-copied, Debug -> printable for debugging,
-//   Default -> has a zero/empty default value,
-//   Zeroize/ZeroizeOnDrop -> wipes its memory (and does so automatically on drop).
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Zeroize, ZeroizeOnDrop)]
 pub struct Change {
     pub at: i64,        // unix-seconds timestamp of the change
@@ -100,30 +93,18 @@ pub struct Change {
     pub detail: String, // human-readable description
 }
 
-// An `impl` block attaches methods/associated functions to a type (like adding
-// methods to a class).
 impl Change {
-    // `&str` is a borrowed string slice (caller keeps ownership of its text);
-    // `detail: String` is taken by value (an owned string moved in). `-> Self`
-    // means it returns a `Change`.
     pub fn new(action: &str, detail: String) -> Self {
-        // `action.to_string()` copies the borrowed text into a new owned String.
         Change { at: unix_now(), action: action.to_string(), detail }
     }
 }
 
 /// Append a field change to `out` if `old != new` (full before/after values).
-// `out: &mut Vec<Change>` is an *exclusive borrow* of the caller's vector, so this
-// function can push into the caller's list without copying or owning it. Plain
-// `fn` (no `pub`) means this helper is private to the module.
 pub(super) fn track(out: &mut Vec<Change>, at: i64, name: &str, old: &str, new: &str) {
     if old != new {
         out.push(Change {
             at,
-            // `.into()` converts the "updated" `&str` literal into an owned
-            // `String` (the field's type) via the trait-driven `Into` conversion.
             action: "updated".into(),
-            // `{old:?}`/`{new:?}` use the Debug format (quotes the strings).
             detail: format!("{name}: {old:?} -> {new:?}"),
         });
     }

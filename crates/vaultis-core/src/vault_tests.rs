@@ -16,7 +16,7 @@
 //! runner executes; `assert!` / `assert_eq!` fail (panic) the test if a condition doesn't
 //! hold. `.unwrap()` is used liberally because a panic in a test is just a test failure.
 
-use super::*; // pull every item from the parent module (this file) into the tests
+use super::*;
 // Helpers private to one submodule, exercised directly here.
 use super::documents::read_file_capped;
 use super::tree::{highest_mirror_manifest, read_bounded};
@@ -717,9 +717,8 @@ fn create_open_round_trip() {
     let mut v = OpenVault::create(path.clone(), b"first", b"second", fast()).unwrap();
     records::upsert(&mut v.vault.accounts, sample_account("octocat", "hunter2"));
     v.save().unwrap();
-    // `drop(v)` ends `v`'s lifetime right here (instead of at the end of scope),
-    // which runs its destructor and releases the single-writer lock so the
-    // reopen below can take it. This `drop`-to-release pattern recurs throughout.
+    // Dropping `v` releases the single-writer lock so the reopen below can take it; this
+    // `drop`-to-release pattern recurs throughout.
     drop(v); // release the single-writer lock before reopening
 
     let reopened = OpenVault::open(path.clone(), b"first", b"second").unwrap();
@@ -745,9 +744,6 @@ fn create_refuses_existing() {
     let path = tmp_path("exists");
     OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
     let err = OpenVault::create(path.clone(), b"a", b"b", fast()).err().unwrap();
-    // `matches!(value, Pattern)` is true if `value` fits the pattern. Here `_`
-    // inside the variant ignores the contained path — we only check the *kind*
-    // of error. Used throughout these tests to assert a specific failure.
     assert!(matches!(err, VaultError::AlreadyExists(_)));
     cleanup(&path);
 }
@@ -2878,10 +2874,6 @@ fn pending_rekey_blocks_read_facilities_and_backup() {
     cleanup(&path);
 }
 
-// Property-based testing: instead of fixed inputs, `proptest!` generates many
-// random inputs matching the given specs (the `in "regex"` strings) and checks
-// the `prop_assert!` invariants hold for all of them. `prelude::*` imports its
-// common names with a single glob.
 // ---- Full-disk (ENOSPC) fault injection (cargo test --features fault-injection) ----
 
 #[cfg(feature = "fault-injection")]

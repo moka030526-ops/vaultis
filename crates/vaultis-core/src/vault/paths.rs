@@ -5,11 +5,8 @@ use super::*;
 
 /// The directory containing the vault file (its parent, or "." if none).
 pub(super) fn parent_dir(vault_file: &Path) -> PathBuf {
-    // `.parent()` yields an `Option<&Path>`. The `match` has a guarded arm:
-    // `Some(p) if <cond>` matches only when there's a parent AND it's non-empty;
-    // `_` is the catch-all (covers `None` and the empty-parent case).
     match vault_file.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(), // own a copy of the borrowed path
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."), // fall back to the current directory
     }
 }
@@ -17,11 +14,8 @@ pub(super) fn parent_dir(vault_file: &Path) -> PathBuf {
 /// Normalize `location` and join `filename` into a virtual path "/a/b/file".
 /// Exposed to the UIs so they can validate path length against
 /// [`storage::MAX_PATH_LEN`] with the exact string the core will store.
-// `pub(crate)` = visible to the rest of this crate but not external callers.
 pub fn virtual_path(location: &str, filename: &str) -> String {
     let loc = normalize_dir(location);
-    // `if ... { } else { }` is an *expression* here: the chosen branch's value is
-    // returned. `format!` builds a `String` (like sprintf); `{filename}` inlines it.
     if loc.is_empty() { format!("/{filename}") } else { format!("{loc}/{filename}") }
 }
 
@@ -123,9 +117,7 @@ pub fn reject_symlinked_descendants(root: &Path, leaf: &Path) -> Result<(), Vaul
 
 /// Normalize a virtual directory path to `/a/b/c` form (empty string == root).
 pub(super) fn normalize_dir(path: &str) -> String {
-    // Iterator pipeline: split on '/', `.filter(|p| !p.is_empty())` drops empty
-    // segments (so "a//b" and trailing slashes collapse), then `.collect()` gathers
-    // the kept `&str` pieces into a `Vec`. The closure `|p| !p.is_empty()` is the test.
+    // Empty segments are dropped, so "a//b" and trailing slashes collapse.
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     if parts.is_empty() { String::new() } else { format!("/{}", parts.join("/")) }
 }

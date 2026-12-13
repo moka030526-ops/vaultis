@@ -28,9 +28,6 @@ pub(super) fn reject_over_cap(manifest: Manifest, max_entries: usize) -> Result<
 /// torn / garbage / foreign / undersized frame ends the scan, so this never
 /// fails — it returns whatever prefix is intact. Used by both the on-disk
 /// rebuild path and the fuzzer.
-// Generic over `R` with the trait bound `R: Read + Seek` — i.e. `f` can be any type
-// that can be read and seeked (a real `File`, or an in-memory `Cursor` in tests/fuzz).
-// Returns a `Manifest` directly (never errors): it stops at the first bad frame.
 pub(super) fn scan_volume<R: Read + Seek>(f: &mut R, file_len: u64, key: &Key, aad: &[u8]) -> Manifest {
     scan_volume_from(f, file_len, 0, key, aad)
 }
@@ -51,7 +48,6 @@ pub(super) fn scan_volume_from<R: Read + Seek>(f: &mut R, file_len: u64, start: 
             Ok((id, path, bytes)) => {
                 // read_frame_at(length=0) parsed the prefix to learn the size;
                 // recover the on-disk frame length to advance.
-                // `let Ok(..) = .. else { break }`: on failure, stop scanning.
                 let Ok(frame_len) = frame_total_len(f, offset) else { break };
                 let entry = ManifestEntry {
                     id: id.clone(),
@@ -61,12 +57,11 @@ pub(super) fn scan_volume_from<R: Read + Seek>(f: &mut R, file_len: u64, start: 
                     length: frame_len,
                     uploaded_at: 0,
                 };
-                // `insert` returns the previous value for this key (or None). If it
-                // was None this is the first sighting, so record its order.
+                // First sighting of this id: record its order.
                 if latest.insert(id.clone(), entry).is_none() {
                     order.push(id);
                 }
-                offset += frame_len; // advance to the next frame
+                offset += frame_len;
             }
             // A frame that will not decrypt. It used to end the scan outright, which
             // meant one rotted frame in the middle of a volume cost every LATER frame
@@ -85,9 +80,7 @@ pub(super) fn scan_volume_from<R: Read + Seek>(f: &mut R, file_len: u64, start: 
             }
         }
     }
-    // Reassemble entries in first-seen order: `into_iter()` consumes `order` (moving
-    // each id out), `filter_map` keeps only ids still in the map (and removes them),
-    // `collect()` gathers the results into a Vec.
+    // Reassemble entries in first-seen order.
     let entries: Vec<ManifestEntry> = order.into_iter().filter_map(|id| latest.remove(&id)).collect();
     Manifest { seq: 1, end_offset: offset, entries }
 }

@@ -73,9 +73,6 @@ fn remove_types_and_subtypes_case_insensitively() {
 fn default_is_empty_so_serde_round_trips() {
     let t = TypeLists::default();
     assert!(t.asset.is_empty() && t.account.is_empty());
-    // These return `Result<T, E>` (Ok value or Err). `.unwrap()` extracts
-    // the Ok value and *panics* on Err — fine in a test, where a serde
-    // failure should loudly fail the test rather than be handled.
     let json = serde_json::to_string(&t).unwrap();
     let back: TypeLists = serde_json::from_str(&json).unwrap();
     assert_eq!(t, back);

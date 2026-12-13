@@ -629,8 +629,6 @@ impl GuiApp {
 }
 
 /// A two-column "label + single-line edit" row inside a Grid.
-// `value: &mut String` lets the text widget write the user's edits straight back
-// into the caller's field.
 /// Validate a to-be-saved account, returning the user-facing error for the first
 /// missing mandatory field (title, then owner) or `None` when it may be saved. The
 /// GUI save path and its tests share this so the rule lives in exactly one place.

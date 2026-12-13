@@ -4,8 +4,6 @@
 use super::*;
 
 impl OpenVault {
-    // Returns a *borrow* (`&TypeLists`) into the vault rather than a copy: the
-    // caller may read the category lists but the data stays owned by the vault.
     pub fn categories(&self) -> &TypeLists {
         &self.vault.categories
     }
@@ -144,16 +142,13 @@ impl OpenVault {
         Ok(if removed { CategoryRemoval::Removed } else { CategoryRemoval::NotFound })
     }
 
-    // Shared helper for the three `add_*` methods above. `edit: impl FnOnce(...)`
-    // accepts any closure (here `|c| c.add_*(...)`) that takes an exclusive borrow
-    // of the category lists and returns whether it actually changed something.
-    // `FnOnce` means the closure is callable at least once. This is the generics +
-    // higher-order-function pattern: behavior is passed in as a parameter.
+    // Shared helper for the add/remove category edits above: `edit` reports whether it
+    // changed anything, and only a change is saved.
     pub(super) fn mutate_categories(&mut self, edit: impl FnOnce(&mut TypeLists) -> bool) -> Result<bool, VaultError> {
         if self.read_only {
             return Err(VaultError::ReadOnly);
         }
-        if edit(&mut self.vault.categories) { // run the closure; only persist if it changed state
+        if edit(&mut self.vault.categories) {
             self.save()?;
             Ok(true)
         } else {

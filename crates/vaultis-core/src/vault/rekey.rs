@@ -256,9 +256,6 @@ pub(super) fn replace_path(live: &Path, staged: &Path) -> Result<(), VaultError>
 }
 
 pub(super) fn sibling_old(path: &Path) -> PathBuf {
-    // `.file_name()` -> `Option<&OsStr>`; `.and_then(|n| n.to_str())` chains another
-    // optional step (the name may not be valid UTF-8, giving `None`); `.unwrap_or("x")`
-    // supplies a fallback name if either step yielded `None`.
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("x");
     match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.join(format!(".{name}.old")),

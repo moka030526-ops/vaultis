@@ -6,11 +6,8 @@ use super::*;
 
 impl OpenVault {
     /// Decrypt the vault and return its contents **without** modifying any file.
-    // Note these `export*` functions take `&Path` (a borrow) and are "associated
-    // functions" you call as `OpenVault::export(...)` — they don't need a live
-    // `OpenVault`; they open, read, and drop everything internally.
+    // The `export*` functions need no open session; each opens, reads and drops its own.
     pub fn export(path: &Path, pw1: &[u8], pw2: &[u8]) -> Result<Vault, VaultError> {
-        // The `_header` / `_key` names start with `_` to say "intentionally unused".
         let (vault, _header, _key) = decrypt_file(path, pw1, pw2)?;
         Ok(vault)
     }
@@ -40,10 +37,10 @@ impl OpenVault {
         // tombstoned ids here (mirroring is_tombstoned) — otherwise a "deleted" secret would be
         // resurrected into an UNENCRYPTED export and re-admitted by import_tree.
         entries.retain(|e| !vault.deleted_docs.iter().any(|d| d == &e.id));
-        let mut out = Vec::new(); // a growable, initially-empty result vector
-        for e in entries { // `e` is moved out of the vector on each iteration
+        let mut out = Vec::new();
+        for e in entries {
             let bytes = store.read(&e.id, &key)?; // decrypt this doc's plaintext
-            out.push((e, bytes)); // append the (entry, plaintext) pair
+            out.push((e, bytes));
         }
         Ok(out)
     }
@@ -389,16 +386,11 @@ impl OpenVault {
 /// only partition `n`'s entries (erroring if `n` is out of range); `None`
 /// returns every partition's entries.
 fn selected_entries(store: &VolumeStore, part: Option<u32>) -> Result<Vec<ManifestEntry>, VaultError> {
-    // Branch on whether a specific partition was requested (`Some(p)`) or not (`None`).
     match part {
         Some(p) => {
-            // `p as usize` is an explicit numeric cast (u32 -> usize) so it can be
-            // compared against the count, which is a `usize`.
             if p as usize >= store.partition_count() {
                 return Err(VaultError::NoSuchPartition(p));
             }
-            // Iterator: yield this partition's entries (each a `&ManifestEntry`),
-            // `.cloned()` turns each borrow into an owned value, `.collect()` into a Vec.
             Ok(store.partition_entries(p).cloned().collect())
         }
         None => Ok(store.entries().cloned().collect()), // all partitions

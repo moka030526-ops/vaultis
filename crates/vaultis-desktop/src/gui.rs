@@ -8,28 +8,11 @@
 //! egui is immediate-mode, so all vault-mutating side effects (save, delete,
 //! attach, …) are recorded as flags while rendering and applied *after* the
 //! panel closures return, which keeps borrows of `self` disjoint and simple.
-//!
-//! Rust orientation for non-Rust readers of this file:
-//! - `&T` is a *shared* (read-only) borrow of a value; `&mut T` is an
-//!   *exclusive* (read/write) borrow. Rust allows many `&T` xor one `&mut T` at
-//!   a time, which is why this file defers writes (see above).
-//! - `String` is an owned, growable, heap-allocated UTF-8 string; `&str` is a
-//!   borrowed string slice (a view into a `String` or a literal).
-//! - `Option<T>` is "maybe a T": `Some(x)` or `None`. `Result<T, E>` is
-//!   "success `Ok(x)` or failure `Err(e)`". The `?` operator early-returns the
-//!   error/`None` from the enclosing function. `.unwrap()`/`.expect("msg")`
-//!   extract the inner value but *panic* (abort) if it is absent.
-//! - "Closures" are inline anonymous functions written `|args| body`; egui's
-//!   `.show(ui, |ui| { ... })` calls our closure to draw a panel's contents.
 
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-// `use` brings names into scope (like an import). `eframe`/`egui` are the
-// GUI framework; `zeroize` provides helpers that wipe secrets from memory.
 use eframe::egui;
-// `Zeroize` is a trait giving values a `.zeroize()` method (overwrite with
-// zeros); `Zeroizing<T>` is a wrapper that auto-zeroes its contents on drop.
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::csv;
@@ -67,11 +50,6 @@ use widgets::*;
 /// Launch the graphical app and block until the window is closed. `writable`
 /// enables mutations; when false the vault is opened read-only and write
 /// controls are hidden.
-///
-/// `pub` makes this callable from outside this module. `PathBuf` is an owned,
-/// heap-allocated filesystem path (the borrowed view is `&Path`). The return
-/// type `anyhow::Result<()>` means "succeeds with the empty value `()` or fails
-/// with a boxed error".
 pub fn run(path: std::path::PathBuf, writable: bool) -> anyhow::Result<()> {
     // Single-instance guard: if a window for this vault is already open, ask it to
     // come to the front and exit instead of stacking another window the user would
@@ -105,9 +83,6 @@ pub fn run(path: std::path::PathBuf, writable: bool) -> anyhow::Result<()> {
     eframe::run_native(
         "vaultis",
         options,
-        // `Box::new(...)` heap-allocates; `Box<T>` is an owning pointer to a
-        // heap value. `move |cc| ...` is a closure that *takes ownership* of the
-        // captured `path`/`writable`/`focus` (the `move` keyword) so they outlive `run`.
         Box::new(move |cc| {
             // Now that the egui context exists, let later launches raise this window.
             focus.serve(cc.egui_ctx.clone());
@@ -126,15 +101,9 @@ pub fn run(path: std::path::PathBuf, writable: bool) -> anyhow::Result<()> {
             Ok(Box::new(GuiApp::new(path, writable)))
         }),
     )
-    // `.map_err(|e| ...)` transforms only the error case of a `Result`; here it
-    // wraps eframe's error into an `anyhow` error with context.
     .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
 }
 
-// `enum` is a closed set of named alternatives (a tagged union). `#[derive(...)]`
-// auto-generates trait implementations: `PartialEq`/`Eq` enable `==`/`!=`
-// comparisons; `Clone` enables explicit `.clone()`; `Copy` makes the value
-// trivially duplicated on assignment (so passing it around does not "move" it).
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 enum Screen {
     Auth,
@@ -207,10 +176,6 @@ enum ReDocReq {
     Remove(usize),
 }
 
-// `struct` is a record of named fields — the whole application state lives here.
-// Field types tell you the shape of each piece: `String` (owned text),
-// `bool` (flag), `Option<T>` (maybe present). egui calls our `ui()` method each
-// frame with `&mut GuiApp`, so every field is freely readable/writable there.
 /// Undo for an in-memory change that a failed save must not leave behind (see
 /// `delete_current`): a one-shot closure that puts the app back the way it was.
 type Rollback = Box<dyn FnOnce(&mut GuiApp)>;
@@ -256,9 +221,7 @@ struct GuiApp {
     pw2: String,
     confirm2: String,
     auth_error: Option<String>,
-    // Unlocked vault. `Option<OpenVault>` is `None` until the user authenticates,
-    // then `Some(vault)`; this is how Rust models "may or may not be present"
-    // without null pointers.
+    // Unlocked vault.
     vault: Option<OpenVault>,
     // "Update from another vault" (Screen::Merge) state. The source directory + its two
     // passwords are collected, then `merge_source` holds the opened (read-only) source and
@@ -371,7 +334,6 @@ struct GuiApp {
     refused_in: Option<FormContext>,
     clipboard_dirty: bool,
     // When set, the clipboard should be wiped at/after this instant.
-    // `Option<Instant>`: `None` = no pending wipe, `Some(t)` = wipe at time `t`.
     clipboard_clear_at: Option<Instant>,
     /// The selected color theme, and the one currently applied to egui — so we
     /// only call `set_visuals` (and persist) when the selection actually changes.
@@ -409,13 +371,9 @@ struct GuiApp {
 /// How long a copied password stays on the clipboard before it is auto-cleared.
 const CLIPBOARD_CLEAR_AFTER: Duration = Duration::from_secs(15);
 
-// `impl Trait for Type` provides a trait's methods for a type (like implementing
-// an interface). `Drop` runs `drop()` automatically when a `GuiApp` goes out of
-// scope (e.g. on quit) — used here to wipe the in-memory password buffers and
-// clear the OS clipboard so secrets do not linger after exit.
+// On quit, wipe the in-memory password buffers and clear the OS clipboard so secrets do
+// not linger after exit.
 impl Drop for GuiApp {
-    // `&mut self` is an exclusive borrow of the value being dropped, so we can
-    // overwrite its fields. `.zeroize()` overwrites the heap bytes with zeros.
     fn drop(&mut self) {
         self.pw1.zeroize();
         self.confirm1.zeroize();
@@ -429,11 +387,7 @@ impl Drop for GuiApp {
     }
 }
 
-// Inherent methods of `GuiApp` (its own functions, not from a trait). `Self`
-// inside this block is shorthand for the type `GuiApp`.
 impl GuiApp {
-    // A constructor by convention; `-> Self` returns a new `GuiApp`. There is no
-    // `new` keyword in Rust — this is just a regular function.
     fn new(path: std::path::PathBuf, writable: bool) -> Self {
         // Collapsed start page: the open target is `<root>/<name>`. The root comes from the
         // launched path, else the last root a vault was successfully opened from (see
@@ -446,8 +400,6 @@ impl GuiApp {
         let backup_dest = vault_root.clone();
         let vault_dir = crate::launch::join_root_name(&vault_root, &vault_name);
         let path = crate::launch::vault_file(&vault_dir);
-        // `if ... { } else { }` is an expression here: its value initializes
-        // `auth_mode` (unlock an existing vault file, else offer to create one).
         let auth_mode = if path.exists() { AuthMode::Unlock } else { AuthMode::Create };
         let scan = crate::launch::discover_vaults(&vault_root);
         // Load the saved theme; `applied_theme` starts equal to it so the first
@@ -555,9 +507,6 @@ impl GuiApp {
     /// Wipe the clipboard once the auto-clear deadline has passed; otherwise
     /// schedule a repaint so the deadline fires even with no user interaction.
     fn tick_clipboard(&mut self, ctx: &egui::Context) {
-        // `if let Some(x) = opt { ... }` runs the block only when `opt` is
-        // `Some`, binding its inner value to `x`. Here: only act if a wipe
-        // deadline has been scheduled. `&egui::Context` is a shared borrow.
         if let Some(deadline) = self.clipboard_clear_at {
             let now = Instant::now();
             // The deadline/status-preservation rules live in a pure, unit-tested helper;
@@ -578,11 +527,7 @@ impl GuiApp {
         }
     }
 
-    // Returns a shared borrow (`&OpenVault`) of the open vault. `.as_ref()` turns
-    // `&Option<T>` into `Option<&T>` (borrow without taking ownership);
-    // `.expect("…")` then unwraps it, panicking with this message if `None` —
-    // safe here because this is only called on the Main screen where the vault
-    // is guaranteed open.
+    // Only called on the Main screen, where the vault is open, so the `expect` can't fire.
     fn vault_ref(&self) -> &OpenVault {
         self.vault.as_ref().expect("vault is open on the main screen")
     }
@@ -823,8 +768,6 @@ impl GuiApp {
                     .on_hover_text("Appearance, view defaults, type lists, export, backup, storage")
                     .clicked();
                 // Change-password is a write; only offer it when writable.
-                // `&&` short-circuits: the button is only drawn/evaluated when
-                // `writable` is true, so read-only mode hides it entirely.
                 go_passwords =
                     writable && ui.button("🔑 Passwords").on_hover_text("Change the vault's two passwords").clicked();
             },
@@ -948,8 +891,6 @@ impl GuiApp {
         // remove() audit entry, and restores the edit buffer. (Mirrors the merge path's care.)
         let mut rollback: Option<Rollback> = None;
         if let Some(ov) = self.vault.as_mut() {
-            // `&mut ov.vault` is an exclusive borrow of the in-memory vault data,
-            // reused below as `v` to keep the match arms terse.
             let v = &mut ov.vault;
             let audit_len = v.audit.len(); // snapshot to undo the remove() audit entry on rollback
             match tab {
@@ -972,9 +913,7 @@ impl GuiApp {
                     }
                 }
                 Tab::Instructions => {
-                    // `.take()` moves the edited record out of the Option, leaving
-                    // `None` behind (so the form clears after deletion) and giving
-                    // us owned `r` to read its id.
+                    // `take()` leaves `None` behind, so the form clears after deletion.
                     if let Some(r) = self.edit_instruction.take() {
                         // Snapshot the STORED record (its last-SAVED state) for the vault
                         // rollback — NOT the edit buffer `r`, which may hold unsaved edits a
@@ -1179,10 +1118,8 @@ impl GuiApp {
     }
 }
 
-// Implement eframe's `App` trait so `GuiApp` can be driven by the framework.
 // eframe calls `ui()` on every frame to (re)draw the whole window.
 impl eframe::App for GuiApp {
-    // The leading `_` in `_frame` marks the parameter as intentionally unused.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.render(ui);
     }
@@ -1369,9 +1306,6 @@ impl GuiApp {
     }
 }
 
-// `#[cfg(test)]` is conditional compilation: this module is compiled ONLY when
-// running tests, so it adds nothing to the shipped binary. `use super::*` pulls
-// in everything from the parent module (this file) for the tests to exercise.
 #[cfg(test)]
 #[path = "gui_tests.rs"]
 mod tests;

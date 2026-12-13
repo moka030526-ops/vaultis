@@ -5,8 +5,6 @@
 /// sec)` using Howard Hinnant's `civil_from_days` algorithm. Negative/zero clamps
 /// to the epoch. Shared by the human and filename timestamp formatters so the
 /// (fiddly) calendar math lives in exactly one place.
-// `pub(crate)` = visible anywhere in this crate but not to outside users.
-// The return type `(i64, i64, ...)` is a *tuple*: several values bundled together.
 pub fn civil_from_unix(ts: i64) -> (i64, i64, i64, i64, i64, i64) {
     // `let ts = ...` here *shadows* the parameter `ts`: a new binding reusing the name.
     // `.clamp(lo, hi)` keeps the value inside the representable 4-digit-year calendar: negatives
@@ -40,9 +38,7 @@ pub fn format_time(ts: i64) -> String {
     if ts <= 0 {
         return "never".to_string();
     }
-    // Destructure the six returned date/time components into named bindings.
     let (year, mo, d, h, m, s) = civil_from_unix(ts);
-    // `{year:04}` etc. are format specs: zero-pad to the given width (4 or 2).
     format!("{year:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
 }
 
@@ -77,7 +73,7 @@ pub fn parse_ymd_utc(s: &str) -> Option<i64> {
     if parts.len() != 3 {
         return None;
     }
-    // `parse::<i64>()` returns Err on non-numeric text; `.ok()?` maps that to None.
+    // A non-numeric part yields None.
     let y: i64 = parts[0].parse().ok()?;
     let mo: i64 = parts[1].parse().ok()?;
     let d: i64 = parts[2].parse().ok()?;

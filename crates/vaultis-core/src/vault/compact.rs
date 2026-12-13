@@ -111,10 +111,6 @@ pub(super) fn compaction_detail(opts: &CompactOptions, bytes_reclaimed: u64, his
 /// Document's `file`).
 pub(super) fn referenced_doc_ids(vault: &Vault) -> Vec<String> {
     let mut ids = Vec::new();
-    // `for t in &vault.trust_wills` iterates by shared reference (doesn't consume
-    // the vault's vector). `if let Some(f) = &t.file` runs the body only when the
-    // optional field holds a value, binding the inner id to `f`. `.clone()` because
-    // `f` is borrowed but we need an owned `String` in the result list.
     for t in &vault.trust_wills {
         if let Some(f) = &t.file {
             ids.push(f.clone());

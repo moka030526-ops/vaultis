@@ -195,9 +195,6 @@ pub(super) fn show_error_banner(error: &mut Option<String>, ui: &mut egui::Ui) {
         });
 }
 
-// `current` is borrowed mutably so the click can change it. `*current` is a
-// *dereference*: it reads/writes the value behind the `&mut` reference (compare
-// `*current == tab`, assign `*current = tab`).
 pub(super) fn tab_button(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, label: &str, accent: egui::Color32) {
     let selected = *current == tab;
     // The active tab is bolded and tinted, then underlined with an accent bar drawn
@@ -229,10 +226,6 @@ pub(super) fn tab_button(ui: &mut egui::Ui, current: &mut Tab, tab: Tab, label: 
 }
 
 /// Render the left list panel; return `(new_clicked, selected_index)`.
-// `labels: &[(String, String)]` is a borrowed *slice* — a read-only view of a
-// contiguous run of `(id, label)` tuples (no ownership taken). `Option<&str>`
-// is a maybe-present borrowed string. Returning a tuple lets one call report two
-// outcomes at once.
 /// Recursive render of one grouped-tree node ([`records::AcctNode`]): child groups (each an
 /// expandable `CollapsingHeader`) followed by this node's leaves (shown by label only).
 /// Returns the index into `labels` of a clicked leaf, if any. `path` is the stack of ancestor
@@ -400,11 +393,7 @@ pub(super) fn list_panel(
     // scrolling the Instructions list moved the Trust & Will list to the same offset.
     // Every other scroller in this file is salted; this was the one that was not.
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(title).show(ui, |ui| {
-        // `.enumerate()` pairs each item with its index `i`; the `(i, (id, label))`
-        // pattern destructures the index and the inner tuple together.
         for (i, (id, label)) in labels.iter().enumerate() {
-            // `id.as_str()` borrows the `String` as `&str` to compare with the
-            // currently-selected id.
             let selected = current_id == Some(id.as_str());
             let resp = ui.selectable_label(selected, label);
             if resp.clicked() {
@@ -662,9 +651,6 @@ pub(super) fn text_row_with_copy(
 }
 
 /// Sorted, de-duplicated, non-empty values — used to populate filter dropdowns.
-// `impl Iterator<Item = String>` is a generic parameter: accept *any* iterator
-// yielding `String`s (the caller decides the concrete type). `.dedup()` removes
-// *consecutive* duplicates, which is why it follows `.sort()`.
 /// A filter dropdown: "All" (empty value) plus each option.
 /// The free-text SEARCH field, drawn as a highlighted pill so it stands out from the filter
 /// dropdowns beside it: a magnifier glyph, an accent-outlined rounded frame, and — while a query
@@ -755,7 +741,6 @@ pub(super) fn combo(ui: &mut egui::Ui, id: &str, value: &mut String, options: &[
 }
 
 /// A collapsing, timestamped history view for a record.
-// `&[records::Change]` is a read-only slice of change entries.
 pub(super) fn history_view(ui: &mut egui::Ui, history: &[records::Change]) {
     ui.add_space(10.0);
     // The entry count sits in the header so it is visible without expanding —
@@ -770,7 +755,7 @@ pub(super) fn history_view(ui: &mut egui::Ui, history: &[records::Change]) {
             ui.label(egui::RichText::new("No changes recorded yet.").weak().italics());
         }
         egui::ScrollArea::vertical().max_height(180.0).id_salt("hist").show(ui, |ui| {
-            // `.iter().rev()` walks the entries newest-first (reverse order).
+            // Newest first.
             for c in history.iter().rev() {
                 // `display_detail` masks password before/after values so the history
                 // pane never leaks a cleartext password (it can't be copied from here
@@ -894,9 +879,6 @@ pub(super) fn password_field(
 }
 
 /// Build `(id, label)` pairs for a record list.
-// `<R: Record>` is a generic: this works for any type `R` that implements the
-// `Record` trait (i.e. exposes `.id()` and `.label()`). `&[R]` is a slice of
-// such records. `.to_string()` makes an owned `String` from the borrowed id.
 pub(super) fn label_list<R: Record>(list: &[R]) -> Vec<(String, String)> {
     list.iter().map(|r| (r.id().to_string(), r.label())).collect()
 }
@@ -917,9 +899,8 @@ pub(super) fn sync_from_saved<R: Record>(buf: &mut Option<R>, saved: &[R]) {
 
 /// Best-effort clearing of the system clipboard on exit.
 pub(super) fn clear_clipboard() {
-    // `let _ = ...` ignores the `Result`: if the clipboard is unavailable there
-    // is nothing useful to do. Setting it to an empty `String` overwrites any
-    // copied secret.
+    // Best-effort: if the clipboard is unavailable there is nothing useful to do.
+    // Setting it to an empty string overwrites any copied secret.
     let _ = arboard::Clipboard::new().and_then(|mut c| c.set_text(String::new()));
 }
 

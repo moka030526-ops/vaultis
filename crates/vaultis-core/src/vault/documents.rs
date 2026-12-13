@@ -132,14 +132,10 @@ impl OpenVault {
     }
 
     /// The virtual path ("/loc/filename") of a stored document, for UI display.
-    // `&str` is a borrowed string slice (read-only view); `String` is owned. The
-    // `Option<String>` return is `Some(path)` if the id exists, else `None`.
     pub fn doc_path(&self, file_id: &str) -> Option<String> {
         if self.is_tombstoned(file_id) {
             return None;
         }
-        // `.map(|e| e.path.clone())` transforms a `Some(entry)` into `Some(owned_path)`,
-        // leaving `None` as `None`. We `.clone()` because `e` is only a borrow.
         self.storage.entry(file_id).map(|e| e.path.clone())
     }
 

@@ -150,8 +150,7 @@ pub fn zakat_amount(s: &str) -> Option<f64> {
 /// aggregates as 0" rule `owner_value_summary` uses), and `remaining` is the difference
 /// of the two totals — so the total row is always internally consistent even when an
 /// individual row shows "—".
-// `impl Iterator<Item = &'a ZakatEntry>` accepts any iterator over borrowed entries, so
-// callers can pass `.iter()` or a filtered view without allocating a Vec first.
+// Takes an iterator so callers can pass `.iter()` or a filtered view without allocating.
 pub fn zakat_totals<'a>(rows: impl Iterator<Item = &'a ZakatEntry>) -> (f64, f64, f64) {
     let mut due = 0.0;
     let mut paid = 0.0;

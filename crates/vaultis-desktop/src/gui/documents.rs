@@ -6,8 +6,6 @@ use super::*;
 impl GuiApp {
     /// Human-readable "location/filename" of an attached volume file id.
     pub(super) fn attached_label(&self, file_id: Option<String>) -> Option<String> {
-        // `file_id?` is the `?` operator on an Option: if `None`, return `None`
-        // from this function immediately; otherwise unwrap to `id` and continue.
         let id = file_id?;
         self.vault_ref().doc_path(&id)
     }
@@ -96,8 +94,6 @@ impl GuiApp {
                     ));
                     return;
                 }
-                // Nested match: get the vault (mut), then attempt the upload. Each
-                // branch either yields the new document `id` or returns early.
                 let id = match self.vault.as_mut() {
                     Some(ov) => match ov.add_document(&loc, &fname, Path::new(&src)) {
                         Ok(id) => id,
@@ -143,8 +139,7 @@ impl GuiApp {
                     if let Some(old) = previous
                         && let Some(ov) = self.vault.as_mut()
                     {
-                        // `let _ = ...` deliberately discards the `Result`: a failure
-                        // here only orphans a blob (harmless), so it is not reported.
+                        // A failure here only orphans a blob (harmless), so it is not reported.
                         let _ = ov.remove_document(&old);
                     }
                     self.status = "Document uploaded to the encrypted volume.".into();
@@ -199,8 +194,6 @@ impl GuiApp {
                 }
                 // Saved: the form shows the record as stored (see `sync_edit_buffer`).
                 self.sync_edit_buffer(target.tab());
-                // Three-part let-chain: there is an id, the vault is open, and the
-                // blob removal failed — only then report the cleanup error.
                 if let Some(id) = id
                     && let Some(ov) = self.vault.as_mut()
                     && let Err(e) = ov.remove_document(&id)
@@ -238,9 +231,6 @@ impl DocTarget {
 /// The document attach / export / detach section. Returns the requested action;
 /// the caller performs the actual volume operation (to keep `self` borrows
 /// disjoint). `attached_present` reflects whether the record currently has a file.
-// `#[allow(...)]` silences a specific lint (here: the linter's "too many
-// arguments" warning) — it does not change behavior. The `&mut String` inputs
-// are the caller's text buffers, edited in place by the widgets below.
 /// Outcome of the shared [`doc_section`] widget. Indices refer to the `attached`
 /// slice passed in (single-document tabs pass at most one document).
 #[derive(PartialEq, Eq, Clone, Copy)]

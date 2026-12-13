@@ -7,32 +7,11 @@
 //! [`upsert`]/[`remove`] helpers, so each type only describes its own fields and
 //! field-level diff. All types wipe their contents on drop (they hold secrets
 //! such as passwords).
-//!
-//! Rust orientation for non-Rust readers (concepts used throughout this file):
-//! - `//!` starts a *module*-level doc comment (this whole block describes the
-//!   file); `///` documents the item right below it; `//` is an ordinary comment.
-//! - `&T` is a *shared (read-only) borrow* of a value, `&mut T` an *exclusive
-//!   (read/write) borrow*. Passing `&x` lends access without giving up ownership;
-//!   `clone()` makes an independent copy when a value would otherwise be moved.
-//! - `Result<T, E>` is "either an `Ok(T)` or an `Err(E)`"; `Option<T>` is "either
-//!   `Some(T)` or `None`". The `?` operator means "if this is an error/None,
-//!   return it from the current function early; otherwise unwrap the value".
-//! - `Vec<T>` is a growable array; `String` is an owned text buffer; `&str` is a
-//!   borrowed view of text. `derive(...)` auto-generates trait implementations.
 
-// `use` brings names into scope (like imports).
-// serde = serialization framework; Deserialize/Serialize let these structs be
-// converted to/from bytes (used for encrypting the vault to disk).
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
-// zeroize = securely wipe memory. `Zeroize` exposes a wipe method; `ZeroizeOnDrop`
-// makes a value wipe itself automatically when it goes out of scope (req: secrets
-// must not linger in RAM).
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-// `crate::crypto` is the sibling `crypto` module of this same crate (binary).
-// `self` here also imports the `crypto` module name itself, so both `crypto::...`
-// and `CryptoError` are usable below.
 use crate::crypto::{self, CryptoError};
 
 // Helpers over the records, split by topic. Each submodule's items are glob re-exported
@@ -53,15 +32,10 @@ pub use search::*;
 pub use summary::*;
 
 /// Unix-seconds "now" (0 if the clock is before the epoch).
-// `pub fn` = public function; `-> i64` = returns a 64-bit signed integer.
 pub fn unix_now() -> i64 {
     SystemTime::now()
-        // `duration_since` returns a `Result`: Ok(duration) if now >= epoch, else Err.
         .duration_since(UNIX_EPOCH)
-        // `.map(|d| ...)` transforms the Ok value with a *closure* (an inline
-        // anonymous function `|d| body`). `as i64` is a numeric cast.
         .map(|d| d.as_secs() as i64)
-        // `.unwrap_or(0)` yields the inner value, or 0 if it was an Err.
         .unwrap_or(0)
 }
 
@@ -79,37 +53,22 @@ pub fn asset_validation_error(a: &AssetLiability) -> Option<String> {
 }
 
 /// A random 128-bit hex id, used for records and volume blobs.
-// Returns `Ok(String)` on success or an `Err(CryptoError)` if the RNG fails.
 pub fn random_id() -> Result<String, CryptoError> {
-    // `::<16>` is a const generic argument: ask for exactly 16 random bytes.
-    // The trailing `?` propagates an error: if `random_bytes` returns Err, this
-    // function returns that Err immediately; otherwise `bytes` is the 16 bytes.
     let bytes = crypto::random_bytes::<16>()?;
-    // Iterate the bytes, format each as 2 lowercase hex digits, and `.collect()`
-    // the resulting chars into one `String`. `Ok(...)` wraps it as the success case.
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Shared behaviour for the five record types so insert/edit/history is generic.
-// A `trait` is like an interface: it lists methods a type must provide. `: Clone`
-// is a *supertrait bound* — anything implementing `Record` must also be cloneable.
-// These are method *signatures* only; each record type fills in the bodies later.
 pub trait Record: Clone {
-    // `&self` borrows the value read-only (a getter). `-> &str` returns a borrowed
-    // view of the id, tied to the lifetime of `self` (no copy).
     fn id(&self) -> &str;
     fn created_at(&self) -> i64;
     /// Last-modified unix-seconds timestamp — the recency key the cross-vault merge
     /// compares (a source record is "more recent" iff its `updated_at` is greater).
     fn updated_at(&self) -> i64;
-    // `&mut self` borrows exclusively so the method may mutate the value (a setter).
     fn set_created_at(&mut self, at: i64);
     fn set_updated_at(&mut self, at: i64);
-    // Returns an exclusive borrow of the history vector so callers can push to it.
     fn history_mut(&mut self) -> &mut Vec<Change>;
     /// Field-level diff describing the change from `self` to `new`.
-    // `Self` (capital S) means "the implementing type itself", so `new: &Self`
-    // borrows another value of the same record type.
     fn diff(&self, new: &Self, at: i64) -> Vec<Change>;
     /// Short label for list display.
     fn label(&self) -> String;
@@ -147,20 +106,12 @@ fn trim_strings_in_place(fields: &mut [&mut String]) -> bool {
 
 /// Insert `rec` or, if a record with the same id exists, replace it — appending
 /// the field-level diff to history and preserving the original creation time.
-// `<R: Record>` is a *generic* parameter: this one function works for any type `R`
-// that implements the `Record` trait. `list: &mut Vec<R>` borrows the caller's
-// vector exclusively; `mut rec: R` takes ownership of the record (moved in) and
-// `mut` lets us modify it locally.
 pub fn upsert<R: Record>(list: &mut Vec<R>, mut rec: R) {
     let now = unix_now();
     rec.set_updated_at(now);
-    // `match` is pattern-matching (like a powerful switch). `.position(..)` finds
-    // the index of the first element matching the closure `|e| ...`, returning
-    // `Some(index)` or `None`.
     match list.iter().position(|e| e.id() == rec.id()) {
         // Existing record at index `i`: this is an edit.
         Some(i) => {
-            // `&rec` lends the new record to `diff` (which only needs to read it).
             let changes = list[i].diff(&rec, now);
             rec.set_created_at(list[i].created_at()); // keep original creation time
             // MOVE the old history out (`std::mem::take` leaves an empty Vec in its
@@ -182,7 +133,6 @@ pub fn upsert<R: Record>(list: &mut Vec<R>, mut rec: R) {
 }
 
 /// Remove a record by id, logging a timestamped deletion in `audit`.
-// Generic over any `Record` type. Returns `bool`: true if something was removed.
 pub fn remove<R: Record>(list: &mut Vec<R>, id: &str, audit: &mut Vec<Change>, kind: &str) -> bool {
     match list.iter().position(|e| e.id() == id) {
         Some(i) => {
@@ -196,9 +146,8 @@ pub fn remove<R: Record>(list: &mut Vec<R>, id: &str, audit: &mut Vec<Change>, k
 }
 
 // --- The record types --------------------------------------------------------
-// Each struct below is one record kind. They share the same derives as `Change`
-// (see that note): Serialize/Deserialize for disk, Clone/Debug/Default, and
-// Zeroize/ZeroizeOnDrop so every field (including secrets) is wiped on drop.
+// Each struct below is one record kind; `ZeroizeOnDrop` wipes every field, secrets
+// included, when it is dropped.
 
 /// Tab 0 — an URGENT free-text note. The first tab so the most time-critical
 /// things an executor must know (whom to call, where the safe key is, an in-flight
@@ -232,7 +181,6 @@ pub struct TrustWill {
     pub document: String,
     pub usage: String,
     /// Volume file id of the attached document, if any.
-    // `Option<String>` = either `Some(id)` (a file is attached) or `None` (no file).
     pub file: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -257,9 +205,7 @@ pub struct AssetLiability {
     pub institution: String,
     /// Category taken from the external asset-types list.
     pub asset_type: String,
-    // `#[serde(default)]` on a field: if an older saved vault lacks this field,
-    // deserialization fills it with the type's default ("" for String, false for
-    // bool) instead of failing. This keeps newly-added fields backward-compatible.
+    // A vault saved before this field existed loads with the default, not an error.
     #[serde(default)]
     pub url: String,
     /// Beneficiary (chiefly for liabilities, but stored for any entry).
@@ -470,28 +416,17 @@ impl ZakatEntry {
 }
 
 /// Stamp a freshly-built record with an id and creation/update timestamps.
-// `macro_rules!` defines a compile-time code template (a macro), expanded inline
-// wherever it's invoked — used here to avoid repeating identical constructor code
-// for all five types. `$ty:ident` is a parameter that captures a type name.
-// Note: the macro body uses `?`, so it only compiles inside a function that
-// returns a `Result` (the `new()` methods below). The double `{{ }}` makes the
-// expansion a block expression whose last value `r` is the result.
 macro_rules! new_record {
     ($ty:ident) => {{
         let now = unix_now();
-        // `mut r` so we can assign fields; `$ty::default()` builds an all-defaults
-        // value of the named type (from the derived `Default`).
         let mut r = $ty::default();
-        r.id = random_id()?; // `?` bubbles up an RNG error to the caller
+        r.id = random_id()?;
         r.created_at = now;
         r.updated_at = now;
-        r // last expression of the block = the value the macro produces
+        r
     }};
 }
 
-// One `impl` block per type providing a `new()` constructor. Each returns
-// `Result<Self, CryptoError>` because id generation can fail; `Ok(...)` wraps the
-// success value.
 impl Urgent {
     pub fn new() -> Result<Self, CryptoError> {
         Ok(new_record!(Urgent))
@@ -583,12 +518,8 @@ impl ZakatEntry {
 /// Generate the boilerplate `Record` impl. The id/timestamp/history accessors
 /// are identical across types; the per-type `diff` and `label` are passed as
 /// non-capturing closures (which coerce to `fn` pointers).
-// `$ty:ty` captures a type, `$diff:expr`/`$label:expr` capture expressions (the
-// two closures supplied at each call site below). The macro stamps out a full
-// `impl Record for <type>` so we don't hand-write the same accessors five times.
 macro_rules! impl_record {
     ($ty:ty, $diff:expr, $label:expr, $trim:expr) => {
-        // `impl Record for $ty` = "this type provides the Record interface".
         impl Record for $ty {
             fn id(&self) -> &str {
                 &self.id
@@ -609,14 +540,10 @@ macro_rules! impl_record {
                 &mut self.history
             }
             fn diff(&self, new: &Self, at: i64) -> Vec<Change> {
-                let mut out = Vec::new(); // empty, growable list to fill with diffs
-                // Bind the supplied closure to a function-pointer-typed variable
-                // (`fn(...)` is a plain function pointer). A closure that captures
-                // nothing coerces to this. Then call it, passing `&mut out` so it
-                // can append changes into our local vector.
+                let mut out = Vec::new();
                 let f: fn(&$ty, &$ty, i64, &mut Vec<Change>) = $diff;
                 f(self, new, at, &mut out);
-                out // return the collected changes
+                out
             }
             fn label(&self) -> String {
                 let f: fn(&$ty) -> String = $label;
@@ -630,9 +557,8 @@ macro_rules! impl_record {
     };
 }
 
-// Each call below passes: the type, a diff closure, and a label closure.
-// Diff closure args: `s` = self (old), `n` = new, `at` = timestamp, `out` = the
-// vector to append changes to. `&s.title` lends the field to `track` (read-only).
+// Each call passes the type, a diff closure and a label closure. Diff closure arguments:
+// `s` = old record, `n` = new record, `at` = timestamp, `out` = changes to append to.
 impl_record!(
     Urgent,
     |s: &Urgent, n: &Urgent, at: i64, out: &mut Vec<Change>| {
@@ -649,9 +575,6 @@ impl_record!(
         track(out, at, "title", &s.title, &n.title);
         track(out, at, "description", &s.description, &n.description);
     },
-    // Label closure: `l` is the record. `if/else` is an expression here (it yields
-    // a value). Uses a literal placeholder when empty, else `.clone()`s the title
-    // into a new owned String (the trait requires returning an owned `String`).
     |l: &Instruction| if l.title.is_empty() { "(untitled)".to_string() } else { l.title.clone() },
     |r: &mut Instruction| trim_strings_in_place(&mut [&mut r.title, &mut r.description])
 );
@@ -696,9 +619,7 @@ impl_record!(
     },
     |l: &AssetLiability| {
         // Prefer the (new) title for the list label; fall back to the description, then a
-        // placeholder. `.as_str()` borrows the String as a `&str` so every arm has the same
-        // type (the literal is already a `&str`); no allocation happens here.
-        // Gate on the TRIMMED value (matching `asset_tree`'s leaf label), so a
+        // placeholder. Gate on the TRIMMED value (matching `asset_tree`'s leaf label), so a
         // whitespace-only title doesn't show as a blank label in the flat list while the
         // grouped tree falls back to the description.
         let d = if !l.title.trim().is_empty() {
@@ -917,7 +838,7 @@ impl_record!(
 pub struct VaultSettings {
     /// Per-partition document-volume size cap (bytes). A new document that would
     /// push the active partition past this rolls into a fresh partition.
-    pub volume_max_size: u64, // u64 = unsigned 64-bit integer
+    pub volume_max_size: u64,
     /// Opt-in in-place redundancy for `vault.pmv` (see `docs/DESIGN.md` §12.8).
     /// `0` (the default) = off: just the single `vault.pmv`. `N >= 1` = also write a
     /// same-generation mirror (`vault.pmv.mirror`) AND retain the last `N` prior
@@ -930,9 +851,6 @@ pub struct VaultSettings {
     pub redundancy: u32,
 }
 
-// Hand-written `Default` implementation (the `Default` trait's one method).
-// Returning `Self` here means a `VaultSettings` whose cap is the project-wide
-// constant rather than 0.
 impl Default for VaultSettings {
     fn default() -> Self {
         VaultSettings { volume_max_size: crate::storage::DEFAULT_VOLUME_MAX_SIZE, redundancy: 0 }
@@ -941,14 +859,13 @@ impl Default for VaultSettings {
 
 /// The decrypted contents of a vault: all six record collections plus the
 /// volume manifest, access time, and vault-level audit log. Wipes on drop.
-// This is the top-level in-memory object; `ZeroizeOnDrop` means the entire vault
-// (and every record inside it) is securely erased when it leaves scope.
-// `#[serde(default)]` on each field keeps older saved vaults loadable when new
-// fields are added (missing fields take their type default).
+// The top-level in-memory object. `ZeroizeOnDrop` erases the whole vault, every record
+// included, when it leaves scope; `#[serde(default)]` on each field keeps older vaults
+// loadable when fields are added.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, Zeroize, ZeroizeOnDrop)]
 pub struct Vault {
     #[serde(default)]
-    pub version: u8, // u8 = unsigned 8-bit integer (0..=255)
+    pub version: u8,
     /// The vaultis release that last WROTE this vault, e.g. `"0.5.1"` — set on every
     /// writable open, so it names the code that produced the bytes on disk. `None` for a
     /// vault last written before the field existed (0.5.0 and earlier). It decides what a
@@ -1024,22 +941,13 @@ pub struct Vault {
     /// (not in external files). A vault that predates this field falls back to
     /// the built-in defaults. Category names are not secrets, so they are skipped
     /// by the zeroize-on-drop wipe.
-    // `#[serde(default = "path::to::fn")]` names a function to call for the default
-    // when the field is missing (here, the built-in category lists) — used instead
-    // of the plain `#[serde(default)]` because the desired default isn't "empty".
+    // A vault without this field gets the built-in category lists, not empty ones.
     #[serde(default = "crate::types::TypeLists::with_defaults")]
-    // `#[zeroize(skip)]` excludes this one field from the secret-wiping on drop
-    // (category names aren't sensitive, and `TypeLists` may not be zeroize-able).
+    // Not wiped on drop: category names aren't secret, and `TypeLists` isn't `Zeroize`.
     #[zeroize(skip)]
     pub categories: crate::types::TypeLists,
 }
 
-// `#[cfg(test)]` is *conditional compilation*: this whole module is compiled only
-// when running tests, never in the shipped binary. `use super::*` pulls in
-// everything from the parent module (this file). Each `#[test]` fn is run by the
-// test harness; `assert!`/`assert_eq!` panic (fail the test) if their condition
-// is false. `.unwrap()` extracts the value from a Result/Option and panics if it's
-// Err/None — acceptable in tests, where a panic simply marks the test failed.
 #[cfg(test)]
 #[path = "records_tests.rs"]
 mod tests;

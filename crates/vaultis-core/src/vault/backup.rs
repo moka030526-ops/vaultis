@@ -132,7 +132,7 @@ pub(super) fn backup_snapshot(vault_path: &Path, src_dir: &Path, dest_dir: &Path
     let mut n = 1;
     // Find a non-colliding name: keep appending `_n` while the path already exists.
     while target.exists() {
-        target = dest_dir.join(format!("backup-{stamp}_{n}")); // reassign `target` (it's `mut`)
+        target = dest_dir.join(format!("backup-{stamp}_{n}"));
         n += 1;
     }
     copy_vault_tree(vault_path, src_dir, &target)?;
@@ -149,7 +149,6 @@ pub(super) fn copy_vault_tree(vault_path: &Path, src_dir: &Path, target: &Path) 
 
     fs::copy(vault_path, target.join(VAULT_FILE))?;
     harden_file(&target.join(VAULT_FILE))?;
-    // Iterate a literal array of the two subdirectory names; `sub` binds each in turn.
     for sub in ["manifest", "volume"] {
         let s = src_dir.join(sub);
         if s.exists() {
@@ -170,8 +169,6 @@ pub(super) fn copy_vault_tree(vault_path: &Path, src_dir: &Path, target: &Path) 
 pub(super) fn copy_dir(src: &Path, dst: &Path) -> Result<(), VaultError> {
     fs::create_dir_all(dst)?;
     harden_dir(dst);
-    // `read_dir` yields each entry as a `Result`; `let entry = entry?;` unwraps it
-    // (propagating any I/O error), shadowing the loop variable with the unwrapped value.
     for entry in fs::read_dir(src)? {
         let entry = entry?;
         let from = entry.path();

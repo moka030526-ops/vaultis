@@ -21,13 +21,9 @@ pub(super) fn sibling_tmp(path: &Path) -> Result<PathBuf, VaultError> {
 // --- Cross-platform file hardening (compile on Windows + Linux) --------------
 // `pub` so the CLI binary (a separate crate over this library) can reuse them.
 
-// `#[cfg(unix)]` is *conditional compilation*: this version of the function is
-// compiled ONLY on Unix-like systems. The `#[cfg(not(unix))]` twin below is
-// compiled everywhere else. Exactly one definition of `harden_file` exists per
-// build, so the rest of the code can call it unconditionally.
 #[cfg(unix)]
 pub fn harden_file(path: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt; // trait that adds `.set_mode()` to permissions
+    use std::os::unix::fs::PermissionsExt;
     let mut perms = fs::metadata(path)?.permissions();
     perms.set_mode(0o600); // owner read/write only — no access for group/others
     fs::set_permissions(path, perms)
@@ -35,7 +31,7 @@ pub fn harden_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 pub fn harden_file(_path: &Path) -> std::io::Result<()> {
-    Ok(()) // no-op on non-Unix; the `_path` name marks the arg as intentionally unused
+    Ok(()) // no-op on non-Unix
 }
 
 /// Open a brand-new file with `create_new` (O_EXCL; no symlink-follow) + 0600.
@@ -44,18 +40,17 @@ pub(super) fn create_new_0600(path: &Path) -> std::io::Result<std::fs::File> {
     // `.create_new(true)` = fail if the path already exists (atomic O_EXCL). This
     // refuses to clobber an existing file and won't follow a planted symlink.
     opts.write(true).create_new(true);
-    // A `#[cfg(unix)]` on a *block*: this whole `{ ... }` is compiled only on Unix.
-    // There it sets the file's creation mode to 0600 (owner read/write only).
+    // On Unix, create the file 0600 (owner read/write only).
     #[cfg(unix)]
     {
-        use std::os::unix::fs::OpenOptionsExt; // brings `.mode()` into scope
+        use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
     opts.open(path)
 }
 
 pub(super) fn write_new_file(path: &Path, part1: &[u8], part2: &[u8]) -> Result<(), VaultError> {
-    let mut f = create_new_0600(path)?; // `f` is mutable: writing to it changes its state
+    let mut f = create_new_0600(path)?;
     harden_file(path)?;
     f.write_all(part1)?; // write the header bytes...
     f.write_all(part2)?; // ...then the ciphertext bytes
@@ -136,8 +131,6 @@ pub fn write_new_bytes(path: &Path, data: &[u8]) -> Result<(), VaultError> {
 // fsync the *directory* holding `path` so a rename/create there is durable (a crash
 // can't lose it). Best-effort; a no-op off unix (see `crate::fsutil::sync_dir`).
 pub(super) fn sync_parent_dir(path: &Path) {
-    // `.filter(...)` keeps the parent only if non-empty; `.unwrap_or_else(closure)`
-    // computes the fallback `"."` lazily (the closure runs only when needed).
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
     crate::fsutil::sync_dir(parent);
 }

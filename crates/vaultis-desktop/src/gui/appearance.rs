@@ -7,8 +7,6 @@ use super::*;
 /// A light egui theme — brighter than the default light visuals (panels and
 /// widget faces lifted toward white for a lighter overall feel).
 pub(super) fn light_visuals() -> egui::Visuals {
-    // `let mut v` declares a mutable local; without `mut`, bindings are
-    // read-only in Rust. We tweak fields of the default light theme below.
     let mut v = egui::Visuals::light();
     v.panel_fill = egui::Color32::from_rgb(252, 253, 255);
     v.window_fill = egui::Color32::from_rgb(255, 255, 255);

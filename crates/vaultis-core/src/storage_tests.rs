@@ -10,7 +10,7 @@
 //! `#[cfg(test)]` on the declaration means this file is compiled ONLY under `cargo test`
 //! — never part of a shipped binary.
 
-use super::*; // pull in everything from the parent module under test
+use super::*;
 use crate::crypto::{derive_key, KdfParams};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -680,10 +680,6 @@ fn volume_and_manifest_files_are_hardened() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-// `proptest!` is property-based testing: instead of fixed inputs, it generates many
-// random inputs matching each parameter's strategy (e.g. the regex `"[ -~]{0,40}"`
-// or `vec(any::<u8>(), 0..200)`) and asserts the property holds for all of them.
-// `prop_assert_eq!` is the property-test form of `assert_eq!`.
 // ---- Full-disk (ENOSPC) fault injection (cargo test --features fault-injection) ----
 
 #[cfg(feature = "fault-injection")]

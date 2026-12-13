@@ -9,10 +9,10 @@ use super::*;
 // authenticated-but-not-encrypted context, so a ciphertext only verifies under the
 // exact same vault_id+partition it was written with (binding it in place).
 pub(super) fn manifest_aad(vault_id: &str, part: u32) -> Vec<u8> {
-    let mut a = MANIFEST_AAD_PREFIX.to_vec(); // copy the static prefix into an owned Vec
-    a.extend_from_slice(vault_id.as_bytes()); // `.as_bytes()` views the &str as &[u8]
-    a.extend_from_slice(&part.to_le_bytes()); // u32 -> 4 little-endian bytes
-    a // return the built vec
+    let mut a = MANIFEST_AAD_PREFIX.to_vec();
+    a.extend_from_slice(vault_id.as_bytes());
+    a.extend_from_slice(&part.to_le_bytes());
+    a
 }
 
 pub(super) fn volume_aad(vault_id: &str, part: u32) -> Vec<u8> {
@@ -31,8 +31,7 @@ pub(super) fn encode_frame(key: &Key, vault_id: &str, part: u32, id: &str, path:
     plain.extend_from_slice(&(path.len() as u32).to_le_bytes());
     plain.extend_from_slice(path.as_bytes());
     plain.extend_from_slice(bytes);
-    // Shadowing: re-bind `plain` to a Zeroizing wrapper around the same bytes so the
-    // plaintext is wiped on drop. The old binding is moved in and inaccessible after.
+    // Wrap the plaintext so it is wiped on drop.
     let plain = Zeroizing::new(plain);
 
     let nonce = crypto::random_bytes::<NONCE_LEN>()?; // fresh per-frame nonce
@@ -48,9 +47,9 @@ pub(super) fn encode_frame(key: &Key, vault_id: &str, part: u32, id: &str, path:
 /// Read the `[u32 frame_len]` at `offset` and return the total frame length
 /// (`4 + frame_len`), bounds-checked against the file.
 pub(super) fn frame_total_len<R: Read + Seek>(f: &mut R, offset: u64) -> Result<u64, StorageError> {
-    f.seek(SeekFrom::Start(offset))?; // move the read cursor to `offset`
-    let mut lb = [0u8; 4]; // a fixed 4-byte stack buffer for the length prefix
-    f.read_exact(&mut lb)?; // fill it exactly (errors if fewer than 4 bytes remain)
+    f.seek(SeekFrom::Start(offset))?;
+    let mut lb = [0u8; 4];
+    f.read_exact(&mut lb)?;
     Ok(FRAME_PREFIX_LEN + u32::from_le_bytes(lb) as u64) // 4-byte prefix + the frame body
 }
 
@@ -66,8 +65,7 @@ pub(super) fn read_frame_at<R: Read + Seek>(
     key: &Key,
     aad: &[u8],
 ) -> Result<(String, String, Zeroizing<Vec<u8>>), StorageError> {
-    // `.into()` converts the string literal into the `String` the Corrupt variant
-    // holds. Each check below guards against a corrupt length over-reading/-allocating.
+    // Each check below guards against a corrupt length over-reading or over-allocating.
     // `checked_add` so a corrupt/forged near-u64::MAX offset yields a clean Corrupt
     // error instead of wrapping (release) or panicking (debug-overflow). Authentic
     // offsets come from an AEAD-authenticated manifest or a bounded volume scan, so
@@ -79,8 +77,7 @@ pub(super) fn read_frame_at<R: Read + Seek>(
     let mut lb = [0u8; 4];
     f.read_exact(&mut lb)?;
     let frame_len = u32::from_le_bytes(lb) as u64;
-    // `||` is logical OR: reject a length that's too small to even hold a nonce, or
-    // implausibly large. This bound runs before any allocation.
+    // Before any allocation, reject a length too small for a nonce or implausibly large.
     if frame_len < NONCE_LEN as u64 || frame_len > MAX_DOC_SIZE + 4096 {
         return Err(StorageError::Corrupt("implausible frame length".into()));
     }
@@ -91,40 +88,31 @@ pub(super) fn read_frame_at<R: Read + Seek>(
     {
         return Err(StorageError::Corrupt("frame overruns EOF".into()));
     }
-    // `&&` is logical AND: only check the manifest agreement when a non-zero
-    // `expected_len` was supplied (scan_volume passes 0 to skip this).
+    // Check against the manifest only when a length was given (`scan_volume` passes 0).
     if expected_len != 0 && expected_len != FRAME_PREFIX_LEN + frame_len {
         return Err(StorageError::Corrupt("frame length disagrees with manifest".into()));
     }
-    let mut buf = vec![0u8; frame_len as usize]; // `vec![v; n]` = a Vec of `n` copies of `v`
+    let mut buf = vec![0u8; frame_len as usize];
     f.read_exact(&mut buf)?;
     let (nonce, ct) = buf.split_at(NONCE_LEN); // split the frame body into nonce ‖ ciphertext
     let plain = Zeroizing::new(crypto::decrypt(key, nonce, ct, aad)?); // AEAD-verify + decrypt
-    parse_plaintext(&plain) // returns (id, path, body); its result becomes ours
+    parse_plaintext(&plain)
 }
 
 /// Parse `[u32 id_len][id][u32 path_len][path][bytes]` with bounds checks.
 pub(super) fn parse_plaintext(plain: &[u8]) -> Result<(String, String, Zeroizing<Vec<u8>>), StorageError> {
     let mut cur = 0usize; // running offset into `plain`
-    // A closure (anonymous helper) that reads the next `n` bytes and advances `cur`.
-    // It borrows `cur` mutably (`&mut usize`) so it can update the caller's offset.
+    // Reads the next `n` bytes and advances `cur`.
     let take = |cur: &mut usize, n: usize| -> Result<&[u8], StorageError> {
-        // `checked_add` returns None on integer overflow (instead of wrapping), so a
-        // hostile huge length can't wrap past the buffer; `?` turns None-handling into
-        // an early error here.
+        // `checked_add`, so a hostile huge length can't wrap past the buffer.
         let end = cur.checked_add(n).ok_or_else(|| StorageError::Corrupt("length overflow".into()))?;
-        // `plain.get(range)` is bounds-checked, returning None if the range exceeds the
-        // slice — so a lying length yields an error, never an out-of-bounds read.
+        // Bounds-checked: a lying length yields an error, never an out-of-bounds read.
         let s = plain.get(*cur..end).ok_or_else(|| StorageError::Corrupt("short frame".into()))?;
-        *cur = end; // `*cur` writes through the mutable borrow
+        *cur = end;
         Ok(s)
     };
-    // `.try_into().unwrap()` converts the 4-byte slice to a `[u8; 4]` array; it cannot
-    // fail here because `take(.., 4)` returned exactly 4 bytes, so the unwrap is safe.
+    // Cannot fail: `take(.., 4)` returned exactly 4 bytes.
     let id_len = u32::from_le_bytes(take(&mut cur, 4)?.try_into().unwrap()) as usize;
-    // `String::from_utf8` validates UTF-8; `.map_err(..)` rewrites its error into our
-    // Corrupt variant; `?` propagates it. `.to_vec()` copies the borrowed bytes into
-    // an owned Vec the String can take ownership of.
     let id = String::from_utf8(take(&mut cur, id_len)?.to_vec()).map_err(|_| StorageError::Corrupt("bad id utf8".into()))?;
     let path_len = u32::from_le_bytes(take(&mut cur, 4)?.try_into().unwrap()) as usize;
     let path = String::from_utf8(take(&mut cur, path_len)?.to_vec()).map_err(|_| StorageError::Corrupt("bad path utf8".into()))?;
@@ -153,15 +141,14 @@ pub(super) fn append_frame(path: &Path, start: u64, frame: &[u8]) -> Result<(), 
             "refusing to write through a symlink at the volume path",
         )));
     }
-    let mut opts = OpenOptions::new(); // builder for how to open the file
-    opts.read(true).write(true).create(true); // chained builder calls
-    // `#[cfg(unix)]` compiles this block ONLY on unix targets (conditional
-    // compilation). It sets 0600 perms and, crucially, adds `O_NOFOLLOW` so the
-    // open itself fails atomically (ELOOP) if the path's final component is a
-    // symlink — closing the TOCTOU window the stat above cannot. `custom_flags` is
-    // a safe API (no `unsafe`); the flag only affects the final component, matching
-    // the stat's scope. Legitimate `vol.<N>` files are regular files, so this never
-    // rejects a valid append.
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true);
+    // On unix, set 0600 perms and, crucially, add `O_NOFOLLOW` so the open itself
+    // fails atomically (ELOOP) if the path's final component is a symlink — closing
+    // the TOCTOU window the stat above cannot. `custom_flags` is a safe API (no
+    // `unsafe`); the flag only affects the final component, matching the stat's
+    // scope. Legitimate `vol.<N>` files are regular files, so this never rejects a
+    // valid append.
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -189,7 +176,7 @@ pub(super) fn append_frame(path: &Path, start: u64, frame: &[u8]) -> Result<(), 
     }
     f.seek(SeekFrom::Start(start))?;
     crate::fault::point("volume.write")?; // inject ENOSPC before the volume append
-    f.write_all(frame)?; // `frame: &[u8]` is borrowed, not consumed
+    f.write_all(frame)?;
     // Drop any pre-existing garbage tail beyond the new committed end. Use checked_add so the
     // end offset can never silently wrap (and never panic under overflow-checks); restores the
     // saturating/checked discipline used for `end_offset` on the put path.

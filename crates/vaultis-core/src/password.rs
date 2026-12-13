@@ -4,27 +4,10 @@
 //! sampling so character selection has no modulo bias. When the requested
 //! length allows, at least one character from every enabled class is
 //! guaranteed, then the result is shuffled.
-//!
-//! Rust orientation for non-Rust readers:
-//! - `//!` lines are *module-level* documentation (they describe this whole
-//!   file); `///` documents the item that immediately follows it; `//` is an
-//!   ordinary inline comment.
-//! - A "CSPRNG" is a cryptographically secure random number generator.
-//! - "Rejection sampling" / "modulo bias": naively doing `random % n` makes
-//!   some indices slightly more likely than others. We discard out-of-range
-//!   draws instead so every index is equally likely (see `uniform` below).
 
-// `use` brings names into scope (like an import). The `{a, b}` form imports
-// two items from the same module: `random_bytes` (a function) and `CryptoError`
-// (an error type) from this crate's `crypto` module. `crate::` means "rooted at
-// this project", not an external dependency.
 use crate::crypto::{random_bytes, CryptoError};
 use zeroize::Zeroizing;
 
-// `const` is a compile-time constant. `&[u8]` is a "byte slice": a read-only
-// view (shared borrow, the `&`) into a sequence of bytes (`u8` = unsigned 8-bit).
-// The `b"..."` prefix makes a byte-string literal (raw bytes, not a text String).
-// These four tables are the allowed characters per category.
 const LOWER: &[u8] = b"abcdefghijklmnopqrstuvwxyz";
 const UPPER: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const DIGITS: &[u8] = b"0123456789";
@@ -36,12 +19,6 @@ const SYMBOLS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.<>?/";
 // no inherent ceiling) from requesting a multi-gigabyte allocation.
 const MAX_LENGTH: usize = 4096;
 
-// `#[derive(...)]` auto-generates standard method implementations for this type:
-//   Debug -> can be printed for debugging; Clone -> can be duplicated explicitly;
-//   Copy  -> cheap to copy implicitly (so passing it around does NOT "move"/
-//             consume the original). A type may be Copy only if all its fields are.
-// `pub struct` declares a public record type (a bundle of named fields).
-// `usize` is an unsigned integer sized for the platform (used for lengths/indices).
 #[derive(Debug, Clone, Copy)]
 pub struct GenOptions {
     pub length: usize,
@@ -51,11 +28,6 @@ pub struct GenOptions {
     pub symbols: bool,
 }
 
-// `impl Trait for Type` provides an implementation of a trait (an interface)
-// for a type. `Default` is the standard trait for "give me a sensible default
-// value"; implementing it lets callers write `GenOptions::default()` and use the
-// `..Default::default()` shorthand (seen in the tests). `Self` is shorthand for
-// the type being implemented (here `GenOptions`).
 impl Default for GenOptions {
     fn default() -> Self {
         GenOptions {
@@ -68,16 +40,8 @@ impl Default for GenOptions {
     }
 }
 
-// An inherent `impl` block adds methods directly to the type (not via a trait).
 impl GenOptions {
-    // `&self` is a shared (read-only) borrow of the GenOptions instance: the
-    // method can read its fields but not modify or consume it. The return type
-    // `Vec<&'static [u8]>` is a growable list (`Vec`) of byte slices; `'static`
-    // is a lifetime meaning "lives for the entire program", true here because the
-    // slices point at the `const` tables above, which never go away.
     fn classes(&self) -> Vec<&'static [u8]> {
-        // `let mut v` declares a mutable variable; without `mut` it'd be
-        // read-only. `Vec::new()` makes an empty list.
         let mut v = Vec::new();
         if self.lowercase {
             v.push(LOWER);
@@ -91,23 +55,14 @@ impl GenOptions {
         if self.symbols {
             v.push(SYMBOLS);
         }
-        // A trailing expression with no semicolon is the return value (Rust has
-        // implicit returns). This hands the assembled list back to the caller.
         v
     }
 }
 
-// An `enum` is a "tagged union": a value that is exactly one of several named
-// variants. This is the error type returned when generation fails.
-// `thiserror::Error` is a derive macro (from the `thiserror` crate) that builds
-// the boilerplate to make this a proper error type; the `#[error("...")]`
-// attributes define each variant's human-readable message.
 #[derive(Debug, thiserror::Error)]
 pub enum GenError {
-    // No character class was enabled.
     #[error("at least one character class must be enabled")]
     NoClasses,
-    // Requested length was zero.
     #[error("length must be greater than zero")]
     ZeroLength,
     // Requested length was absurdly large (would allocate gigabytes for no sane
@@ -115,27 +70,14 @@ pub enum GenError {
     // caller passing a huge value.
     #[error("length must be at most {MAX_LENGTH}")]
     TooLong,
-    // Wraps an underlying CryptoError. `#[from]` auto-generates a conversion so a
-    // `CryptoError` turns into this variant automatically — that is what lets the
-    // `?` operator (used later) propagate randomness failures with no extra code.
-    // `transparent` means this variant reuses the inner error's message verbatim.
     #[error(transparent)]
     Random(#[from] CryptoError),
 }
 
 /// Draw a uniformly-distributed index in `0..n` from the OS CSPRNG using
 /// rejection sampling (no modulo bias). Panics only if `n == 0`.
-//
-// Return type `Result<usize, CryptoError>`: a value that is either `Ok(index)`
-// on success or `Err(CryptoError)` on failure. Callers must handle both — Rust
-// has no silent failure here. `0..n` is the half-open range 0,1,...,n-1.
 fn uniform(n: usize) -> Result<usize, CryptoError> {
-    // `debug_assert!` checks a condition only in debug builds; it documents the
-    // precondition (n must be > 0) and would panic if violated during testing.
     debug_assert!(n > 0);
-    // Shadowing: re-declare `n` with the same name but a new type (`u64`, a
-    // 64-bit unsigned int). `as u64` is an explicit numeric cast. The old
-    // `usize` `n` is now hidden for the rest of the function.
     let n = n as u64;
     // Largest multiple of n that fits in a 64-bit draw; reject anything above it.
     // Drawing only from [0, zone) and then taking `% n` is exactly uniform, because
@@ -151,8 +93,6 @@ fn uniform(n: usize) -> Result<usize, CryptoError> {
         // try operator: on `Err` it returns that error from `uniform` immediately.
         let r = u64::from_le_bytes(random_bytes::<8>()?);
         if u128::from(r) < zone {
-            // In range: take modulo n to get the index, cast back to usize, and
-            // return success. `Ok(...)` wraps it in the success variant of Result.
             return Ok((r % n) as usize);
         }
         // Otherwise r was in the rejected tail; loop and draw again.
@@ -160,13 +100,8 @@ fn uniform(n: usize) -> Result<usize, CryptoError> {
 }
 
 /// Generate a password according to `opts`.
-//
-// `opts: &GenOptions` is taken by shared borrow (`&`): we only read the options,
-// so we don't need to own or copy them. Returns `Ok(String)` (an owned, growable,
-// UTF-8 text string) on success or `Err(GenError)` on failure.
 pub fn generate(opts: &GenOptions) -> Result<String, GenError> {
     if opts.length == 0 {
-        // `return Err(...)` exits early with the error variant of Result.
         return Err(GenError::ZeroLength);
     }
     if opts.length > MAX_LENGTH {
@@ -188,50 +123,31 @@ pub fn generate(opts: &GenOptions) -> Result<String, GenError> {
 
     // Guarantee one char from each class when there's room.
     if opts.length >= classes.len() {
-        // `for class in &classes` iterates over borrowed elements (`&` so we don't
-        // consume the list). `class.len()` is the table size; `uniform(...)?`
-        // picks a random index (propagating any RNG error via `?`); `class[idx]`
-        // indexes into the slice; `out.push(...)` appends that byte to the buffer.
         for class in &classes {
             out.push(class[uniform(class.len())?]);
         }
     }
 
     // Fill the remainder from the union of all enabled characters.
-    // Iterator chain: `.iter()` walks the list of slices; `.flat_map(|c| ...)`
-    // applies a closure (the `|c| ...` anonymous function) to each slice `c` and
-    // flattens the results into one stream; `c.iter().copied()` yields each byte
-    // by value (copying the `u8` out of the borrowed slice); `.collect()` gathers
-    // the whole stream into a new `Vec<u8>` (the target type guides what we build).
     let pool: Vec<u8> = classes.iter().flat_map(|c| c.iter().copied()).collect();
-    // Keep appending random characters from the combined pool until we reach the
-    // requested length. `out.len()` is the current count.
     while out.len() < opts.length {
         out.push(pool[uniform(pool.len())?]);
     }
 
     // Fisher-Yates shuffle so guaranteed chars aren't stuck at the front.
-    // `(1..out.len())` is the range 1..len-1; `.rev()` walks it high-to-low.
     for i in (1..out.len()).rev() {
         let j = uniform(i + 1)?;
-        // `swap` exchanges the bytes at positions i and j in place.
         out.swap(i, j);
     }
 
     // All bytes are ASCII from the constant tables, so this is always valid UTF-8.
-    // `String::from_utf8(out)` validates the bytes and returns a Result; `.expect`
-    // unwraps the Ok value and would panic with this message if the bytes were
-    // somehow not valid UTF-8. It is safe here because every byte came from the
-    // ASCII-only constant tables, so the failure branch is unreachable in practice.
+    // The `expect` cannot fire: every byte came from the ASCII-only tables.
     // Move the bytes OUT of the zeroizing buffer into the returned String (the success
     // path's intended secret, which the caller stores in a ZeroizeOnDrop record field).
     // `mem::take` leaves `out` holding an empty Vec, so its drop wipes nothing extra.
     Ok(String::from_utf8(std::mem::take(&mut *out)).expect("charset is ASCII"))
 }
 
-// `#[cfg(test)]` is conditional compilation: this `mod tests` module is only
-// compiled when running tests (via `cargo test`), so it adds nothing to the
-// shipped binary. `mod` declares a nested module.
 #[cfg(test)]
 #[path = "password_tests.rs"]
 mod tests;

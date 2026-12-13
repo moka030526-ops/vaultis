@@ -19,35 +19,16 @@
 //! `plaintext = [u32 id_len][id][u32 path_len][path][doc_bytes]`. The id/path live
 //! inside the (authenticated) plaintext — not the AAD — so a rebuild can decrypt a
 //! frame without first knowing them.
-//!
-//! --- Rust orientation for non-Rust readers (this file) ---
-//! - `&T` is a *shared/read-only borrow* (a pointer the callee may read but not
-//!   own); `&mut T` is an *exclusive borrow* (may mutate). Passing `&x` lends `x`
-//!   without giving it away. `.clone()` makes an independent owned copy.
-//! - `Result<T, E>` is either `Ok(T)` (success) or `Err(E)` (failure); `Option<T>`
-//!   is either `Some(T)` or `None`. The `?` operator means "if this is `Err`/`None`,
-//!   stop and return it from the current function" — concise error propagation.
-//! - `unwrap()`/`expect(..)` extract the inner value but *panic* (abort) if it's
-//!   `Err`/`None`; used only where the value is provably present.
-//! - `match`/`if let`/`let ... else` are pattern-matching control flow.
-//! - `Vec<T>` is a growable array; `String` is an owned text buffer, `&str` a
-//!   borrowed view of one; `&[u8]` is a borrowed byte slice; `Path`/`PathBuf` are
-//!   the borrowed/owned filesystem-path types.
-//! - `#[derive(..)]` auto-generates trait implementations; `impl T { .. }` defines
-//!   methods on a type; traits are like interfaces. `Zeroizing<_>` wipes its bytes
-//!   from memory when dropped (secret hygiene).
 
-use std::collections::BTreeMap; // ordered map (sorted by key), unlike a hash map
-use std::fs::{self, File, OpenOptions}; // filesystem APIs (`self` re-exports the `fs` module itself)
-use std::io::{Read, Seek, SeekFrom, Write}; // traits for byte readers/writers and seeking
-use std::path::{Path, PathBuf}; // borrowed / owned filesystem paths
+use std::collections::BTreeMap;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize}; // (de)serialization derives (used for the manifest <-> JSON)
-use thiserror::Error; // derive macro that builds the std `Error` trait + messages for our enum
-use zeroize::Zeroizing; // wrapper that zeroes the wrapped bytes on drop (don't leave secrets in RAM)
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use zeroize::Zeroizing;
 
-// `crypto::self` re-exports the module so we can call `crypto::decrypt(..)` etc.;
-// `Key`, `CryptoError`, `NONCE_LEN` are pulled in by name.
 use crate::crypto::{self, CryptoError, Key, NONCE_LEN};
 
 // The store is split by concern. Each submodule may add its own `impl VolumeStore` block
@@ -92,10 +73,6 @@ const FRAME_PREFIX_LEN: u64 = 4; // the `[u32 frame_len]`
 /// rollover so a partition does not overshoot its size cap.
 const FRAME_OVERHEAD_EST: u64 = 512;
 
-// The error type for this module. `enum` = a tagged union: a value is exactly one
-// of these variants. `#[derive(Error, Debug)]` auto-generates the std `Error` trait
-// (so `?` works) plus a debug printer. Each `#[error("..")]` is the human-readable
-// message; `{0}` interpolates the variant's first field.
 #[derive(Error, Debug)]
 pub enum StorageError {
     #[error("document not found: {0}")]
@@ -106,13 +83,8 @@ pub enum StorageError {
     TooLarge,
     #[error("document store is corrupt: {0}")]
     Corrupt(String),
-    // `#[from]` auto-implements `From<CryptoError>`, so a `CryptoError` hit by `?`
-    // is automatically converted into `StorageError::Crypto`. `transparent` reuses
-    // the inner error's message verbatim.
     #[error(transparent)]
     Crypto(#[from] CryptoError),
-    // Same auto-conversion for std I/O errors and serde_json errors: any `?` on a
-    // call returning those error types lands in the matching variant here.
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("manifest is not valid JSON: {0}")]
@@ -120,10 +92,6 @@ pub enum StorageError {
 }
 
 /// One document's entry in a partition manifest.
-// `struct` = a record of named fields. The derives auto-generate: JSON
-// (de)serialization (Serialize/Deserialize), `.clone()` (Clone), debug printing
-// (Debug), and `==` equality (PartialEq/Eq). `pub` fields are visible outside this
-// module.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct ManifestEntry {
     pub id: String,
@@ -139,8 +107,7 @@ pub struct ManifestEntry {
 }
 
 /// A partition manifest (encrypted on disk as `nonce ‖ ciphertext`).
-// `Default` here adds `Manifest::default()` (all fields zero/empty), used when a
-// partition has no manifest yet.
+// The default (empty) manifest stands in for a partition that has none yet.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Manifest {
     /// Monotonic per-partition write counter.
@@ -152,9 +119,6 @@ pub struct Manifest {
 }
 
 /// Where a document currently lives (in-memory lookup).
-// `Copy` means this small struct is duplicated bit-for-bit on assignment (no move),
-// so passing it around never invalidates the original. No `pub`, so it's private to
-// this module.
 #[derive(Clone, Copy, Debug)]
 struct Located {
     partition: u32,
@@ -187,27 +151,21 @@ pub struct VolumeStore {
     redundancy: u32,
 }
 
-// `impl VolumeStore { .. }` attaches methods to the struct. Methods taking `&self`
-// only read the store; `&mut self` may mutate it; functions without a `self`
-// parameter (like `open`) are "associated functions" called as `VolumeStore::open`.
 impl VolumeStore {
     /// Open (or lazily initialise) the store under `dir`, decrypting every
     /// manifest. A manifest that fails to decrypt/parse is **rebuilt** by scanning
     /// its volume. No volume bytes are read for documents (lazy). Creates nothing
     /// on disk — directories are made on the first write.
-    // Borrows its inputs (`&Path`, `&Key`, `&str`) — it only reads them. Returns
-    // `Self` (a new `VolumeStore`) on success. `?` inside propagates any error out.
     pub fn open(dir: &Path, key: &Key, vault_id: &str, max_size: u64) -> Result<Self, StorageError> {
-        let manifest_dir = dir.join("manifest"); // join = append a path segment, returns a new PathBuf
+        let manifest_dir = dir.join("manifest");
         let volume_dir = dir.join("volume");
-        // `mut` makes `store` reassignable/mutable; we populate its manifests below.
         let mut store = VolumeStore {
             manifest_dir,
             volume_dir,
-            vault_id: vault_id.to_string(), // copy the borrowed &str into an owned String
+            vault_id: vault_id.to_string(),
             max_size: max_size.max(1),      // clamp to >= 1 to avoid a zero cap
-            manifests: Vec::new(),          // empty growable vec
-            index: BTreeMap::new(),         // empty ordered map
+            manifests: Vec::new(),
+            index: BTreeMap::new(),
             redundancy: 0,                  // off until the vault tells us otherwise
         };
 
@@ -219,11 +177,7 @@ impl VolumeStore {
             if !mpath.exists() && !vpath.exists() {
                 break; // no more partitions on disk
             }
-            // `match` selects a branch by pattern. `load_manifest` returns a Result:
-            //   - Ok(m): use the decrypted manifest `m`.
-            //   - Err(_) if vpath.exists(): a *guard* — only taken when the volume is
-            //     present; rebuild from it (the `?` re-raises a rebuild error).
-            //   - Err(e): otherwise propagate the original error.
+            // A manifest that fails to load is rebuilt from its volume, if there is one.
             let manifest = match store.load_manifest(part, key) {
                 // A present, valid manifest whose volume file is MISSING (partial restore /
                 // selective backup / FS damage) must fail closed: opening it would let the next
@@ -252,7 +206,7 @@ impl VolumeStore {
                 Err(_) if vpath.exists() && !mpath.exists() => store.recover_manifest(part, key)?,
                 Err(e) => return Err(e),
             };
-            store.manifests.push(manifest); // append to the vec
+            store.manifests.push(manifest);
             part += 1;
         }
 
@@ -276,10 +230,9 @@ impl VolumeStore {
         }
 
         store.reindex();
-        Ok(store) // wrap the finished store as the success value
+        Ok(store)
     }
 
-    // `format!` builds a String; `{part}` interpolates the variable inline.
     fn manifest_path(&self, part: u32) -> PathBuf {
         self.manifest_dir.join(format!("manifest.{part}"))
     }
@@ -328,15 +281,12 @@ impl VolumeStore {
     }
 
     /// Rebuild the in-memory id → location index from the loaded manifests.
-    // `&mut self`: this method mutates the store (rewrites `index`).
     fn reindex(&mut self) {
         self.index.clear();
-        // `.iter().enumerate()` yields `(p, m)` pairs: `p` is the index (the
-        // partition number), `m` is a shared reference to each Manifest.
         for (p, m) in self.manifests.iter().enumerate() {
             for (i, e) in m.entries.iter().enumerate() { // `i` = position within this partition
                 self.index.insert(
-                    e.id.clone(), // map keys are owned; clone the id String to store it
+                    e.id.clone(),
                     Located { partition: p as u32, offset: e.offset, length: e.length, entry_index: i as u32 },
                 );
             }
@@ -344,9 +294,6 @@ impl VolumeStore {
     }
 
     /// The document ids currently stored (live entries).
-    // Return type `impl Iterator<Item = &str>` = "some iterator yielding string
-    // slices"; the borrows live as long as `&self`. `.map(closure)` transforms each
-    // item; `|s| s.as_str()` is a closure (anonymous fn) turning `&String` -> `&str`.
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.index.keys().map(|s| s.as_str())
     }
@@ -356,11 +303,6 @@ impl VolumeStore {
     }
 
     /// Metadata for a stored document (path/size), if present.
-    // Returns `Option<&ManifestEntry>`: `Some(ref)` if found, else `None`. The `?`
-    // on `index.get(id)` early-returns `None` when the id is absent. `.get(..)` on a
-    // Vec is bounds-checked and also returns an Option. `.and_then(closure)` runs the
-    // closure only on `Some`, flattening the nested Option. `.find(predicate)` returns
-    // the first entry matching the closure `|e| e.id == id`.
     pub fn entry(&self, id: &str) -> Option<&ManifestEntry> {
         let loc = self.index.get(id)?;
         let m = self.manifests.get(loc.partition as usize)?;
@@ -375,16 +317,12 @@ impl VolumeStore {
     }
 
     /// Iterate every stored document's metadata.
-    // `.flat_map` maps each manifest to its entries-iterator, then concatenates them
-    // into one flat stream of `&ManifestEntry`.
     pub fn entries(&self) -> impl Iterator<Item = &ManifestEntry> {
         self.manifests.iter().flat_map(|m| m.entries.iter())
     }
 
     /// Iterate the metadata of documents in a single partition (empty if that
     /// partition does not exist).
-    // `.get(..)` -> Option; `.into_iter()` turns it into an iterator of 0-or-1 items,
-    // so a missing partition yields nothing (no panic).
     pub fn partition_entries(&self, part: u32) -> impl Iterator<Item = &ManifestEntry> {
         self.manifests.get(part as usize).into_iter().flat_map(|m| m.entries.iter())
     }
@@ -418,24 +356,16 @@ impl VolumeStore {
 /// Fuzz entry points: feed arbitrary bytes into the untrusted-input parsers.
 /// The invariant is strict — these must only ever return (`Ok`/`Err` internally),
 /// never panic, hang, or over-allocate, no matter the input.
-// `pub mod fuzz` is a nested public sub-module.
 pub mod fuzz {
-    use super::*; // re-import everything from the parent module (this file)
-    use std::io::Cursor; // an in-memory `Read + Seek` over a byte buffer
-    use std::sync::OnceLock; // a thread-safe cell initialised at most once
+    use super::*;
+    use std::io::Cursor;
+    use std::sync::OnceLock;
 
     /// A cheap, process-wide key so fuzzing the scanner doesn't pay an Argon2
     /// derivation per input (decryption fails on arbitrary bytes regardless; the
     /// key value is irrelevant to the parse/bounds logic under test).
-    // Returns `&'static Key`: a reference valid for the whole program lifetime
-    // (`'static`), since the key lives in a process-wide cell.
     fn fuzz_key() -> &'static Key {
-        // `static` is a single global; `OnceLock` lets us lazily build the key on first
-        // use and reuse it thereafter.
         static KEY: OnceLock<Key> = OnceLock::new();
-        // `get_or_init(closure)` runs the closure once to populate the cell, then always
-        // returns the stored reference. `.expect(..)` panics with this message if the
-        // derivation fails (acceptable in a fuzz harness).
         KEY.get_or_init(|| {
             crypto::derive_key(b"fuzz", b"sixteen-byte-slt", &crypto::KdfParams { m_cost: 8, t_cost: 1, p_cost: 1 })
                 .expect("fuzz key derivation")
@@ -458,18 +388,12 @@ pub mod fuzz {
     /// length prefix, the bounds checks, and the seek/advance loop.
     pub fn scan_volume(buf: &[u8]) {
         let aad = volume_aad("fuzz", 0);
-        let mut cur = Cursor::new(buf); // wrap the bytes so they look like a seekable file
-        // `super::scan_volume` disambiguates the parent's function from this module's
-        // same-named wrapper. `let _ =` discards the returned Manifest (we only care
-        // that it doesn't panic/over-allocate).
+        let mut cur = Cursor::new(buf);
+        // Only whether this panics or over-allocates matters, not the result.
         let _ = super::scan_volume(&mut cur, buf.len() as u64, fuzz_key(), &aad);
     }
 }
 
-// `#[cfg(test)]` compiles this whole module ONLY under `cargo test`, so the tests add
-// no code to the shipped binary. Each `#[test]` fn is a test case; `assert!` /
-// `assert_eq!` panic (fail the test) when their condition is false. `.unwrap()` here
-// is fine because a panic in a test is just a test failure.
 #[cfg(test)]
 #[path = "storage_tests.rs"]
 mod tests;

@@ -4,7 +4,6 @@
 /// Case-insensitive substring match used by the UIs' free-text search (e.g.
 /// searching accounts by username). An empty/whitespace-only `query` matches
 /// everything (no filter). Both sides are lower-cased and the query is trimmed.
-// `haystack`/`query` are borrowed `&str`; the function only reads them.
 pub fn matches_search(haystack: &str, query: &str) -> bool {
     let q = query.trim().to_lowercase();
     q.is_empty() || haystack.to_lowercase().contains(&q)

@@ -285,8 +285,7 @@ pub(super) fn write_vault_file(
     params: KdfParams,
 ) -> Result<(), VaultError> {
     // Serialize the vault to JSON bytes (wiped on drop, no realloc strand), pick a fresh
-    // random nonce, and build the header. `*salt` dereferences the `&[u8; N]` borrow to
-    // copy the array by value into the new `Header`.
+    // random nonce, and build the header.
     let plaintext = serialize_secret_json(vault, false)?;
     let nonce = crypto::random_bytes::<NONCE_LEN>()?;
     let header = Header { params, salt: *salt, nonce };
@@ -306,8 +305,6 @@ pub(super) fn write_vault_file(
         return Err(VaultError::TooLarge);
     }
 
-    // A *let-chain*: the block runs only if `path.parent()` is `Some(parent)` AND
-    // that parent is non-empty. `parent` is in scope for the whole condition + body.
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {

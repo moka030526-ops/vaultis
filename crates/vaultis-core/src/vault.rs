@@ -29,17 +29,13 @@
 //! whole tree under a fresh key via a staged-and-rolled-forward protocol so a crash
 //! mid-rotation always leaves either the old or the new tree fully working.
 
-// `use` brings names into scope (like `import` elsewhere). `std::fs::{self, ..}`
-// imports the `fs` module itself AND the listed items from it.
 use std::fs::{self, OpenOptions};
-use std::io::Write; // a *trait* (interface); brought in so `.write_all()` is callable
-use std::path::{Path, PathBuf}; // `Path` = borrowed path (like `&str`); `PathBuf` = owned (like `String`)
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
-use thiserror::Error; // a derive macro that auto-generates the std `Error` impl for our enum
-use zeroize::Zeroizing; // wrapper that overwrites (zeroes) its contents on drop — for secrets
+use thiserror::Error;
+use zeroize::Zeroizing;
 
-// `crate::` = this crate's own modules. `{self, ..}` again pulls in the module
-// name plus the listed types/constants from it.
 use crate::crypto::{self, CryptoError, KdfParams, Key, NONCE_LEN, SALT_LEN};
 use crate::records::{self, Change, Vault};
 use crate::storage::{self, MAX_DOC_SIZE, ManifestEntry, StorageError, VolumeStore};
@@ -73,15 +69,8 @@ use rekey::*;
 
 /// A decrypted document returned to the CLI: its manifest metadata plus its
 /// plaintext bytes (which wipe on drop).
-// `type` is an alias (a nickname for a longer type). A tuple `(A, B)` pairs two
-// values. `Vec<u8>` is a growable byte array; wrapping it in `Zeroizing` means the
-// plaintext bytes are scrubbed from memory when this value goes out of scope.
 pub type DecryptedDoc = (ManifestEntry, Zeroizing<Vec<u8>>);
 
-// `const` = compile-time constant. `&[u8; 8]` is a shared reference (`&`, a
-// read-only borrow) to a fixed-size array of 8 bytes. `b"..."` is a byte-string
-// literal; `\0` is a NUL byte. `u8` = unsigned 8-bit int; `usize` = pointer-sized
-// unsigned int (used for lengths/indices).
 const MAGIC: &[u8; 8] = b"PMVAULT\0";
 const FORMAT_VERSION: u8 = 4;
 const HEADER_LEN: usize = 61;
@@ -117,12 +106,6 @@ const MAX_VOLUME_MAX_SIZE: u64 = 64 * 1024 * 1024 * 1024; // 64 GiB
 // guard) and the write paths (create/import_tree) share one definition and can
 // never disagree (which would let a vault be written that can never be reopened).
 
-// An `enum` is a tagged union: a value is exactly ONE of the listed variants,
-// some of which carry data (e.g. `NotFound(PathBuf)`). This is the single error
-// type every fallible function here returns.
-// `#[derive(...)]` auto-generates trait impls: `Error` (from thiserror, using the
-// `#[error("...")]` strings as the human-readable message) and `Debug` (a
-// developer-facing dump). `{0}` in those strings interpolates the variant's data.
 #[derive(Error, Debug)]
 pub enum VaultError {
     #[error("vault not found at {0}")]
@@ -168,10 +151,6 @@ pub enum VaultError {
          permissions, or open it read-only"
     )]
     SafetyCopyFailed(String),
-    // `#[from]` generates a conversion so a `StorageError` (etc.) automatically
-    // becomes a `VaultError` — this is what lets the `?` operator (used below)
-    // bubble up errors of other types without manual wrapping. `transparent`
-    // means this variant just forwards the inner error's message unchanged.
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error(transparent)]
@@ -183,9 +162,6 @@ pub enum VaultError {
 }
 
 /// Self-describing header parsed from / written to the vault file.
-// A `struct` groups named fields (like a record/object). `#[derive(Clone)]` lets
-// callers make an independent copy with `.clone()`; `Debug` enables `{:?}` dumps.
-// `[u8; SALT_LEN]` is a fixed-length byte array whose length is the constant.
 #[derive(Debug, Clone)]
 struct Header {
     params: KdfParams,
@@ -193,16 +169,10 @@ struct Header {
     nonce: [u8; NONCE_LEN],
 }
 
-// `impl Header { ... }` attaches methods to the `Header` type (like defining the
-// methods of a class). Methods taking `&self` borrow the value read-only.
 impl Header {
-    // Serialize this header to its fixed 61-byte on-disk form. `&self` = read-only
-    // borrow of the header; the return type is an owned 61-byte array.
+    // Serialize this header to its fixed 61-byte on-disk form.
     fn to_bytes(&self) -> [u8; HEADER_LEN] {
-        let mut b = [0u8; HEADER_LEN]; // `mut` = mutable; an array of 61 zero bytes
-        // `b[0..8]` is a slice (a view) of bytes 0..7; `copy_from_slice` fills it.
-        // `&self.params...` takes a borrow of each field. `to_le_bytes()` encodes an
-        // integer as little-endian bytes (matching the on-disk format).
+        let mut b = [0u8; HEADER_LEN];
         b[0..8].copy_from_slice(MAGIC);
         b[8] = FORMAT_VERSION;
         b[9..13].copy_from_slice(&self.params.m_cost.to_le_bytes());
@@ -210,15 +180,13 @@ impl Header {
         b[17..21].copy_from_slice(&self.params.p_cost.to_le_bytes());
         b[21..37].copy_from_slice(&self.salt);
         b[37..61].copy_from_slice(&self.nonce);
-        b // last expression with no `;` is the return value (no `return` needed)
+        b
     }
 
-    // Parse a header out of untrusted file bytes. `buf: &[u8]` is a read-only byte
-    // slice. The return type `Result<Header, VaultError>` is "either an `Ok(Header)`
-    // on success, or an `Err(VaultError)` on failure" — Rust's checked-error type.
+    // Parse a header out of untrusted file bytes.
     fn parse(buf: &[u8]) -> Result<Header, VaultError> {
         if buf.len() < HEADER_LEN {
-            return Err(VaultError::Truncated); // early-return an error variant
+            return Err(VaultError::Truncated);
         }
         if &buf[0..8] != MAGIC {
             return Err(VaultError::BadMagic);
@@ -226,11 +194,8 @@ impl Header {
         if buf[8] != FORMAT_VERSION {
             return Err(VaultError::BadVersion(buf[8]));
         }
-        // `from_le_bytes` rebuilds a u32 from 4 little-endian bytes. `try_into()`
-        // converts the variable-length slice into the fixed `[u8; 4]` it needs and
-        // returns a `Result`; `.unwrap()` takes the `Ok` value or panics. It is
-        // safe here because the length was already checked to be >= HEADER_LEN, so
-        // these fixed sub-ranges always exist.
+        // The `unwrap`s cannot fail: the length was checked against HEADER_LEN above,
+        // so these fixed sub-ranges always exist.
         let params = KdfParams {
             m_cost: u32::from_le_bytes(buf[9..13].try_into().unwrap()),
             t_cost: u32::from_le_bytes(buf[13..17].try_into().unwrap()),
@@ -243,8 +208,6 @@ impl Header {
         salt.copy_from_slice(&buf[21..37]);
         let mut nonce = [0u8; NONCE_LEN];
         nonce.copy_from_slice(&buf[37..61]);
-        // Build and return the header. `Header { params, salt, nonce }` is field
-        // shorthand: each field is set from the like-named local variable.
         Ok(Header { params, salt, nonce })
     }
 }
@@ -252,9 +215,8 @@ impl Header {
 /// An unlocked vault: the decrypted data, the derived key + KDF salt/params, and
 /// the partitioned document store. The key zeroizes on drop; `vault` zeroizes via
 /// its own `ZeroizeOnDrop`.
-// Fields are private by default (encapsulated); only `vault` is marked `pub`, so
-// callers can read/edit records directly but everything security-sensitive (the
-// key, the lock) is reachable only through this module's methods.
+// Only `vault` is `pub`: callers read and edit records directly, while the key and the
+// lock, everything security-sensitive, are reachable only through this module's methods.
 pub struct OpenVault {
     pub vault: Vault,
     key: Key, // the symmetric encryption key derived from the passwords
@@ -277,9 +239,6 @@ pub struct OpenVault {
     /// Held for a writable session: the OS advisory lock on `vaultis.lock`.
     /// `None` for read-only opens. Released automatically when this `OpenVault`
     /// drops (including on process crash), so the lock never goes stale.
-    // `Option<T>` is "either `Some(value)` or `None`" — Rust's null-free optional.
-    // The leading `_` says "stored only to keep it alive, not read"; when this
-    // struct is dropped the `WriteLock` is dropped too, which releases the lock.
     _write_lock: Option<WriteLock>,
 }
 
@@ -311,10 +270,9 @@ struct WriteLock {
 impl WriteLock {
     /// Acquire the single-writer lock for `dir`. Errors with
     /// [`VaultError::Locked`] if another writable session already holds it.
-    // `Self` is shorthand for the type being impl'd (here `WriteLock`).
     #[cfg(feature = "single-writer-lock")]
     fn acquire(dir: &Path) -> Result<Self, VaultError> {
-        let path = dir.join(LOCK_FILE); // `.join()` appends a path component
+        let path = dir.join(LOCK_FILE);
         // The lock file carries no contents; never truncate it (avoids racing a
         // concurrent holder's handle), just ensure it exists and is lockable.
         let mut opts = OpenOptions::new();
@@ -338,12 +296,10 @@ impl WriteLock {
         // NOTE: deliberately do NOT chmod this path — the lock file holds no secrets and its
         // parent directory is already 0700. (With O_NOFOLLOW above, a symlinked lock path is
         // now refused outright, so the old chmod-through-symlink concern cannot arise.)
-        // `match` examines every possible variant of the Result and picks one arm.
-        // `try_lock` returns `Ok(())` if we got the lock, or specific errors otherwise.
         match file.try_lock() {
             Ok(()) => Ok(WriteLock { _file: file }),
             Err(fs::TryLockError::WouldBlock) => Err(VaultError::Locked), // someone else holds it
-            Err(fs::TryLockError::Error(e)) => Err(VaultError::Io(e)),   // `e` binds the inner error
+            Err(fs::TryLockError::Error(e)) => Err(VaultError::Io(e)),
         }
     }
 
@@ -372,9 +328,6 @@ impl Drop for WriteLock {
 impl OpenVault {
     /// Create a brand-new vault in the directory containing `path`
     /// (`<dir>/vault.pmv`), protected by two passwords.
-    // `path: PathBuf` is taken *by value* (this function now owns it / can keep it).
-    // `pw1: &[u8]` / `pw2: &[u8]` are read-only borrows of the password bytes — the
-    // caller keeps ownership, and we never copy or store them.
     pub fn create(path: PathBuf, pw1: &[u8], pw2: &[u8], params: KdfParams) -> Result<Self, VaultError> {
         if path.exists() {
             return Err(VaultError::AlreadyExists(path));
@@ -383,7 +336,7 @@ impl OpenVault {
         // (Header::parse) enforces, so we can never write a vault the reader would
         // later refuse to open (BadParams) — including its mirror/ring copies.
         params.validate().map_err(|_| VaultError::BadParams)?;
-        let dir = parent_dir(&path); // `&path` lends the path without giving it away
+        let dir = parent_dir(&path);
         fs::create_dir_all(&dir)?;
         harden_dir(&dir);
         // fsync the new vault directory's own entry into its parent, so a power loss
@@ -404,12 +357,10 @@ impl OpenVault {
         // be rolled forward over it by the next open's `recover_pending_rekey`
         // (matches `staged_rewrite`'s stale-staging clear). Best-effort.
         let _ = fs::remove_dir_all(dir.join(REKEY_DIR));
-        // `::<SALT_LEN>` is a turbofish: it pins the generic length parameter so the
-        // call returns a `[u8; SALT_LEN]` of random bytes.
         let salt = crypto::random_bytes::<SALT_LEN>()?;
         let key = crypto::derive_key_chained(pw1, pw2, &salt, &params)?;
 
-        let mut vault = Vault::default(); // `default()` builds an empty/zeroed value
+        let mut vault = Vault::default();
         vault.version = FORMAT_VERSION;
         vault.written_by = Some(APP_VERSION.to_string());
         vault.last_opened_at = records::unix_now();
@@ -422,8 +373,6 @@ impl OpenVault {
         // see `settings`, so the depth is handed to it here and on every later change.
         storage.set_redundancy(vault.settings.redundancy);
 
-        // Construct the struct, moving each local into the matching field. After
-        // this, those locals are owned by `open` and can't be used again.
         let mut open = OpenVault {
             vault,
             key,
@@ -442,8 +391,6 @@ impl OpenVault {
         Ok(open)
     }
 
-    // The three `open*` methods are thin wrappers that forward to `open_inner`
-    // with the read-only flag set appropriately (a small convenience API).
     /// Unlock an existing vault read-write.
     pub fn open(path: PathBuf, pw1: &[u8], pw2: &[u8]) -> Result<Self, VaultError> {
         Self::open_inner(path, pw1, pw2, false)
@@ -517,9 +464,8 @@ impl OpenVault {
         // depth 0, so it clears any spare a previously-enabled session left behind.
         storage.set_redundancy(vault.settings.redundancy);
         // Consistency: every document a record references must be present.
-        // `for id in ...` iterates the returned Vec, binding each element to `id`.
         for id in referenced_doc_ids(&vault) {
-            if !storage.contains(&id) { // `!` is boolean NOT
+            if !storage.contains(&id) {
                 if dir.join(REKEY_DIR).exists() {
                     return Err(VaultError::RekeyPending);
                 }
@@ -542,10 +488,10 @@ impl OpenVault {
             _write_lock: write_lock,
         };
         // Best-effort refresh of last-opened; skipped entirely in read-only mode.
-        // `let _ =` discards the Result: if this write fails we still hand back the
-        // opened vault (the refresh is non-essential). When we recovered from a
-        // redundant copy, this same save also HEALS the live tree — it rewrites a
-        // fresh `vault.pmv` (+ mirror) from the recovered state.
+        // If this write fails we still hand back the opened vault (the refresh is
+        // non-essential). When we recovered from a redundant copy, this same save also
+        // HEALS the live tree — it rewrites a fresh `vault.pmv` (+ mirror) from the
+        // recovered state.
         //
         // This open-time save passes `rotate_ring=false` and so NEVER rotates the
         // redundancy ring (§12.8). It only refreshes `last_opened_at` (and, on a
@@ -572,10 +518,6 @@ impl OpenVault {
     }
 
     /// Re-encrypt the vault and write it atomically, bumping the write-generation.
-    // `&mut self` is an *exclusive* borrow: this method may mutate the vault, and
-    // while it runs no one else can read or write the same `OpenVault`.
-    // `Result<(), VaultError>` returns `()` (the empty/unit value) on success —
-    // i.e. "succeeded, no data to hand back".
     pub fn save(&mut self) -> Result<(), VaultError> {
         // Stamp the commit time into the encrypted body (see `Vault::last_updated_at`).
         // `save_internal` only fails BEFORE the primary commits, so on an error nothing
@@ -597,8 +539,6 @@ impl OpenVault {
         if self.read_only {
             return Err(VaultError::ReadOnly);
         }
-        // `saturating_add` increments but clamps at the max value instead of
-        // overflowing/panicking — a monotonically rising version counter.
         self.vault.generation = self.vault.generation.saturating_add(1);
 
         // Opt-in in-place redundancy (§12.8). `0` = off (the default): a single
@@ -670,8 +610,6 @@ impl OpenVault {
         Ok(())
     }
 
-    // Simple read-only getters: `&self` borrows the vault, and each returns a copy
-    // of a small `Copy` field (integers copy implicitly, so no `.clone()` needed).
     pub fn previous_access(&self) -> i64 {
         self.previous_access
     }
@@ -706,9 +644,7 @@ impl OpenVault {
 }
 
 /// Fuzzing entry point (hidden). The vault-file header parser; see `fuzz/`.
-// `mod fuzz { ... }` declares an inner module (a namespace). `#[doc(hidden)]`
-// keeps it out of generated docs. It just exposes the header parser so a fuzzer
-// can feed it arbitrary bytes; `super::` means "the parent module" (this file).
+// Exposes the header parser so a fuzzer can feed it arbitrary bytes.
 #[doc(hidden)]
 pub mod fuzz {
     pub fn header(buf: &[u8]) {

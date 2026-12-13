@@ -40,11 +40,7 @@ pub(super) fn highest_partition_index(dir: &Path, prefix: &str) -> Option<u32> {
 
 /// Atomic write: unique hidden temp in the same dir → fsync → rename → fsync dir.
 pub(super) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StorageError> {
-    // `.filter(closure)` keeps the parent only if the closure is true (here: non-empty),
-    // otherwise yields None.
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty());
-    // `.and_then` chains another Option-returning step (bytes -> valid UTF-8 name);
-    // `.unwrap_or("f")` supplies a fallback name if either step yields None.
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("f");
     let suffix = crate::fsutil::rand_suffix()?; // 16 random hex chars: a unique temp name
     let tmp = match dir {
@@ -56,22 +52,22 @@ pub(super) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StorageError>
         // the rename below.
         let mut opts = OpenOptions::new();
         opts.write(true).create_new(true); // create_new fails if the temp already exists (O_EXCL)
-        #[cfg(unix)] // unix-only permission setting
+        #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
         let mut f = opts.open(&tmp)?;
-        // Write then fsync, chained: `and_then(|()| ..)` runs the sync only if the write
-        // succeeded. On any error (incl. an injected ENOSPC), close the file and remove
-        // the temp before returning — the live target is never touched.
+        // Write then fsync; the sync runs only if the write succeeded. On any error
+        // (incl. an injected ENOSPC), close the file and remove the temp before
+        // returning — the live target is never touched.
         if let Err(e) = crate::fault::point("atomic.write")
             .and_then(|()| f.write_all(data))
             .and_then(|()| f.sync_all())
         {
             drop(f); // close explicitly before deleting
-            let _ = fs::remove_file(&tmp); // `let _ =` deliberately ignores the result
-            return Err(e.into()); // `.into()` converts io::Error -> StorageError
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
         }
     }
     // Atomic step: rename temp over the target. On a crash, either the old or new file

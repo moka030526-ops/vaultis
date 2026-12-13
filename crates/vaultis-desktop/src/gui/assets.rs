@@ -37,9 +37,7 @@ impl GuiApp {
         } else {
             None
         };
-        // Iterator pipeline: walk assets by reference, keep only those passing the
-        // filter closure (`!fr` = filter off, or the item is flagged), turn each
-        // into an `(id, label)` tuple, and collect into a `Vec`.
+        // Only the assets passing the filter (`!fr` = filter off, or the item is flagged).
         let labels: Vec<(String, String)> = self
             .vault_ref()
             .vault
@@ -214,10 +212,7 @@ impl GuiApp {
         if let Some(i) = select
             && let Some((id, _)) = labels.get(i)
         {
-            // Resolve by id (the list may be filtered by the review flag). The
-            // `(id, _)` pattern keeps the id and ignores the label. `.find(|a|
-            // ...)` returns the first matching element (`&a.id == id` compares the
-            // borrowed ids); `.cloned()` makes an owned copy for the edit buffer.
+            // Resolve by id (the list may be filtered by the review flag).
             self.edit_asset = self.vault_ref().vault.assets.iter().find(|a| &a.id == id).cloned();
             self.clear_doc_inputs();
         }

@@ -10,19 +10,11 @@
 //! `#[cfg(test)]` on the declaration means this file is compiled ONLY under `cargo test`
 //! — never part of a shipped binary.
 
-// `use super::*;` imports everything from the parent module (this file), so
-// the tests can call `generate`, `uniform`, `GenOptions`, etc. directly.
 use super::*;
 
-// `#[test]` marks a function as a unit test the test runner will execute.
 #[test]
 fn respects_length() {
-    // `..Default::default()` is "struct update syntax": set `length` to 32 and
-    // fill every other field from GenOptions::default().
     let opts = GenOptions { length: 32, ..Default::default() };
-    // `.unwrap()` extracts the Ok value of the Result and panics (failing the
-    // test) if it's an Err — acceptable in tests where we expect success.
-    // `assert_eq!` fails the test unless the two arguments are equal.
     assert_eq!(generate(&opts).unwrap().len(), 32);
 }
 
@@ -36,9 +28,6 @@ fn only_selected_classes() {
         symbols: false,
     };
     let pw = generate(&opts).unwrap();
-    // `pw.bytes()` iterates over the password's bytes; `.all(|b| ...)` returns
-    // true only if the closure holds for every byte. `assert!` fails the test
-    // if its condition is false.
     assert!(pw.bytes().all(|b| b.is_ascii_digit()));
 }
 
@@ -46,9 +35,6 @@ fn only_selected_classes() {
 fn guarantees_each_class_when_room() {
     let opts = GenOptions { length: 8, ..Default::default() };
     let pw = generate(&opts).unwrap();
-    // `.any(|b| ...)` is the mirror of `.all`: true if at least one byte
-    // satisfies the closure. `SYMBOLS.contains(&b)` checks membership; `&b`
-    // passes a borrow of the byte because `contains` expects a reference.
     assert!(pw.bytes().any(|b| b.is_ascii_lowercase()));
     assert!(pw.bytes().any(|b| b.is_ascii_uppercase()));
     assert!(pw.bytes().any(|b| b.is_ascii_digit()));
@@ -64,8 +50,6 @@ fn rejects_no_classes() {
         digits: false,
         symbols: false,
     };
-    // `matches!(value, Pattern)` is true if `value` fits the given pattern
-    // here, that the Result is the Err variant carrying GenError::NoClasses.
     assert!(matches!(generate(&opts), Err(GenError::NoClasses)));
 }
 
@@ -95,8 +79,6 @@ fn uniform_terminates_for_n_above_2_pow_32() {
 
 #[test]
 fn uniform_in_range() {
-    // `for _ in 0..1000` repeats 1000 times; `_` is a throwaway loop variable
-    // (we don't use the counter).
     for _ in 0..1000 {
         assert!(uniform(7).unwrap() < 7);
     }
@@ -108,14 +90,10 @@ fn uniform_covers_the_whole_range() {
     // that collapses to a constant (e.g. always 0 or 1) or grossly biases the
     // output away from part of the range.
     let n = 6;
-    // `[false; 6]` is a fixed-size array of 6 booleans, all initialized false.
     let mut seen = [false; 6];
     for _ in 0..3000 {
-        // Mark each drawn index as seen.
         seen[uniform(n).unwrap()] = true;
     }
-    // `|&s| s` is a closure that destructures the borrowed bool `&s` into the
-    // value `s`; the trailing string is the message shown if the assert fails.
     assert!(seen.iter().all(|&s| s), "uniform must reach every index in 0..n");
 }
 
@@ -125,9 +103,6 @@ fn generate_has_high_character_diversity() {
     // characters; a constant-index sampler would collapse to only a handful.
     let opts = GenOptions { length: 64, ..Default::default() };
     let pw = generate(&opts).unwrap();
-    // `.collect()` into a `BTreeSet<u8>` (an ordered set) automatically
-    // de-duplicates the bytes, so `distinct.len()` is the number of unique
-    // characters. The target type on the left tells `collect` what to build.
     let distinct: std::collections::BTreeSet<u8> = pw.bytes().collect();
     assert!(distinct.len() >= 16, "expected diverse output, got {} distinct", distinct.len());
 }

@@ -71,9 +71,7 @@ impl GuiApp {
     pub(super) fn tab_instructions(&mut self, ui: &mut egui::Ui) {
         // Build the left-hand list (id+label pairs) from the vault's records.
         let labels = label_list(&self.vault_ref().vault.instructions);
-        // `cur` = id of the record being edited, if any. `.as_ref()` borrows the
-        // Option's contents; `.map(|r| r.id.clone())` runs the closure only when
-        // `Some`, producing `Option<String>` (an owned copy of the id).
+        // `cur` = id of the record being edited, if any.
         let cur = self.edit_instruction.as_ref().map(|r| r.id.clone());
         // Deferred-action flags (filled during rendering, acted on afterwards).
         let mut new = false;
@@ -81,21 +79,14 @@ impl GuiApp {
         let mut export = false;
         let mut action = FormAction::None;
 
-        // `ui.columns(2, |c| ...)`: `c` is a slice of two child UIs (left/right).
+        // `c` holds the two column UIs (left/right).
         two_col(ui, |c| {
-            // Destructuring assignment into the outer `new`/`select` vars.
-            // `cur.as_deref()` turns `Option<String>` into `Option<&str>` (a
-            // borrowed view) without consuming `cur`.
             (new, select, export) = list_panel(&mut c[0], "Instructions", "➕ New", &labels, cur.as_deref(), self.writable, None);
-            // Shadow `ui` with a mutable borrow of the right column. "Shadowing"
-            // reuses the name `ui` for a new binding within this block.
             // The form pane scrolls on its OWN axis. Previously the whole tab sat inside
             // one both-axis ScrollArea, so this vertical scroller was nested inside
             // another one and was handed unbounded height — the layout could not settle
             // on a scrollbar, which is what flickered on a small window.
             egui::ScrollArea::both().auto_shrink([false, false]).id_salt("form_pane_instructions").show(&mut c[1], |ui| {
-                // `.as_mut()` borrows the edited record mutably so the form widgets
-                // below can write directly into its fields.
                 if let Some(r) = self.edit_instruction.as_mut() {
                     egui::Grid::new("instr_form").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
                         ui.label("Title");
@@ -117,13 +108,9 @@ impl GuiApp {
             self.export_current_tab_csv();
         }
         if new {
-            // `Instruction::new()` returns a `Result`; `.ok()` discards any error
-            // and yields `Option<Instruction>` (Some on success, None on error).
             self.edit_instruction = Instruction::new().ok();
         }
         if let Some(i) = select {
-            // `.get(i)` returns `Option<&Instruction>` (None if out of range);
-            // `.cloned()` turns that into an owned `Option<Instruction>`.
             self.edit_instruction = self.vault_ref().vault.instructions.get(i).cloned();
         }
         match action {
@@ -133,8 +120,6 @@ impl GuiApp {
                 if let Some(r) = self.edit_instruction.as_mut() {
                     r.trim_fields();
                 }
-                // Let-chain: take an owned clone of the edited record AND a mutable
-                // borrow of the vault, then upsert (insert-or-update) into it.
                 if let Some(r) = self.edit_instruction.clone()
                     && let Some(ov) = self.vault.as_mut()
                 {
@@ -150,7 +135,6 @@ impl GuiApp {
                 // On failure persist() has already set the "Save failed: …" status.
             }
             FormAction::Delete => self.delete_current(Tab::Instructions),
-            // `_ => {}` handles the remaining `FormAction::None` with a no-op.
             _ => {}
         }
     }
@@ -160,10 +144,6 @@ impl GuiApp {
     pub(super) fn tab_trustwill(&mut self, ui: &mut egui::Ui) {
         let labels = label_list(&self.vault_ref().vault.trust_wills);
         let cur = self.edit_trustwill.as_ref().map(|r| r.id.clone());
-        // `.and_then(|r| r.file.clone())` chains two Options: only if a record is
-        // being edited AND it has an attached `file` do we get `Some(id)`. (Using
-        // `.map` here would give a nested `Option<Option<…>>`; `and_then`
-        // flattens it.)
         let attached: Vec<String> =
             self.attached_label(self.edit_trustwill.as_ref().and_then(|r| r.file.clone())).into_iter().collect();
         let mut new = false;

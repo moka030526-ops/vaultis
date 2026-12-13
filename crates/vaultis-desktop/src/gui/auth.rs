@@ -51,10 +51,6 @@ fn vaultis_logo(ui: &mut egui::Ui, accent: egui::Color32, scale: f32) {
 }
 
 impl GuiApp {
-    // Returns either `Ok((pw1, pw2))` (a 2-tuple of zeroizing strings) or
-    // `Err(message)`. `&self` is a read-only borrow — this validates without
-    // mutating. `.into()` converts the string literal `&str` into an owned
-    // `String` to match the `Err` type.
     pub(super) fn confirmed_passwords(&self) -> Result<(Zeroizing<String>, Zeroizing<String>), String> {
         if self.pw1.is_empty() || self.pw2.is_empty() {
             return Err("Both passwords are required.".into());
@@ -62,18 +58,13 @@ impl GuiApp {
         if self.pw1 != self.confirm1 || self.pw2 != self.confirm2 {
             return Err("Password confirmations do not match.".into());
         }
-        // `.clone()` makes owned copies of the password strings; wrapping them in
-        // `Zeroizing` means those copies are wiped from the heap when dropped.
+        // Zeroizing so these password copies are wiped from the heap when dropped.
         Ok((Zeroizing::new(self.pw1.clone()), Zeroizing::new(self.pw2.clone())))
     }
 
     pub(super) fn submit_auth(&mut self) {
-        // `match` dispatches on the value, like a switch but exhaustive: every
-        // variant must be handled. Each `Variant => { ... }` is an arm.
         match self.auth_mode {
             AuthMode::ChangePassword => {
-                // Destructure the success tuple into `pw1`/`pw2`; on `Err`, record
-                // the message and `return` early from the whole method.
                 let (pw1, pw2) = match self.confirmed_passwords() {
                     Ok(p) => p,
                     Err(m) => {
@@ -82,8 +73,6 @@ impl GuiApp {
                     }
                 };
                 if let Some(ov) = self.vault.as_mut() {
-                    // `.as_bytes()` views the string as a read-only byte slice
-                    // (`&[u8]`), which the crypto layer expects.
                     match ov.change_password(pw1.as_bytes(), pw2.as_bytes()) {
                         Ok(()) => {
                             self.status = "Master passwords changed.".into();
@@ -109,7 +98,6 @@ impl GuiApp {
                     }
                 }
             }
-            // `A | B =>` matches either variant with one arm.
             AuthMode::Create | AuthMode::Unlock => self.submit_open_or_create(true),
         }
     }
@@ -131,9 +119,6 @@ impl GuiApp {
                 Some(format!("No vault here, and this is read-only. {} to create one.", self.how_to_write()));
             return;
         }
-        // `result` is assigned from an `if/else` expression: create a new vault
-        // or open an existing one. `self.path.clone()` hands an owned copy of the
-        // path to the call (the original stays in `self`).
         let result = if creating {
             let (pw1, pw2) = match self.confirmed_passwords() {
                 Ok(p) => p,
@@ -391,8 +376,7 @@ impl GuiApp {
         self.clear_doc_inputs();
     }
 
-    // `&mut egui::Ui` is the drawing surface, borrowed mutably so widgets can be
-    // added to it. egui is immediate-mode: this method re-runs every frame.
+    // egui is immediate-mode: this method re-runs every frame.
     pub(super) fn ui_auth(&mut self, ui: &mut egui::Ui) {
         // The lock screen is the app's front door and the only screen an heir may ever
         // see, so it is presented as one centered, width-limited card rather than a
@@ -518,8 +502,6 @@ impl GuiApp {
     /// than scrolls. Only the gaps — the fields, the button and the messages between them
     /// keep their full size at every window height.
     pub(super) fn ui_auth_inner(&mut self, ui: &mut egui::Ui, k: f32) {
-        // `match` used as an expression: it yields a `(heading, help)` pair which
-        // we immediately destructure into two named bindings.
         ui.add_space(4.0 * k);
         // On the start page (not the in-vault Change-password flow) the user picks the vault
         // by ROOT + a collapsed "Vault" box: an editable ROOT path scanned (one level deep)
@@ -635,8 +617,6 @@ impl GuiApp {
         // here unless a vault is actually being created or its passwords changed.
         let confirm = offer_create || self.auth_mode == AuthMode::ChangePassword;
 
-        // `|ui| { ... }` is a closure (anonymous function). egui passes a child
-        // `ui` into it so everything inside is laid out vertically and centered.
         ui.vertical_centered(|ui| {
             ui.heading(heading);
             ui.label(egui::RichText::new(format!("Vault: {}", self.path.display())).weak());
@@ -662,8 +642,8 @@ impl GuiApp {
         });
         ui.add_space(16.0 * k);
 
-        // Track whether the user requested submission; `|=` ORs in `true` if any
-        // password field had Enter pressed (see `password_field`'s return value).
+        // Whether the user asked to submit: Enter in any password field (see
+        // `password_field`'s return value).
         let mut submit = false;
         // A built-in Ctrl+C/cut of a master-password field surfaces here so we can arm
         // the clipboard auto-clear/exit-wipe (the field can't reach `self` itself).
@@ -681,7 +661,6 @@ impl GuiApp {
         const CONFIRM_TIP: &str = "Retype it to catch a typo.";
         egui::Grid::new("auth_grid").num_columns(2).spacing([12.0, 10.0]).show(ui, |ui| {
             ui.label("Password 1").on_hover_text(pw1_tip);
-            // `&mut self.pw1` lends the field to the widget so typing updates it.
             submit |= password_field(ui, "auth_pw1", &mut self.pw1, &mut copied, Some(pw1_tip));
             ui.end_row();
             if confirm {
@@ -704,8 +683,6 @@ impl GuiApp {
         }
 
         ui.add_space(8.0 * k);
-        // `&self.auth_error` borrows the Option so we can read the message
-        // without moving it out; show it only when an error is present.
         if let Some(err) = &self.auth_error {
             ui.colored_label(egui::Color32::from_rgb(190, 50, 50), err);
             ui.add_space(4.0 * k);

@@ -23,7 +23,9 @@ The full, per-finding security write-up for the hardening work below lives in
 - **Less code, same behavior.** Bounded file reads, temp-file names, directory
   permissions and fsync, the timestamp format shared by the desktop and phone apps, the
   export file-naming rule, and the way sync and update-from add record types to the
-  category lists each exist once now instead of in two or three copies.
+  category lists each exist once now instead of in two or three copies. Comments that
+  explained Rust syntax to non-Rust readers are gone; comments that explain the vault's
+  own design remain.
 
 ### Removed
 

@@ -32,13 +32,9 @@ impl VolumeStore {
         if raw.len() < NONCE_LEN {
             return Err(StorageError::Corrupt(format!("manifest.{part} truncated")));
         }
-        // `split_at(n)` returns two slices borrowing `raw`: the nonce prefix and the
-        // ciphertext remainder. The decrypted plaintext is wrapped in `Zeroizing` so
-        // it is wiped after use.
+        // The decrypted plaintext is wrapped in `Zeroizing` so it is wiped after use.
         let (nonce, ct) = raw.split_at(NONCE_LEN);
         let plain = Zeroizing::new(crypto::decrypt(key, nonce, ct, &manifest_aad(&self.vault_id, part))?);
-        // `from_slice` parses JSON into a `Manifest` (type annotation tells serde which
-        // type to build). `?` converts a parse error to `StorageError::Json`.
         let manifest: Manifest = serde_json::from_slice(&plain)?;
         // Fail closed on an over-count manifest BEFORE any O(M) consumer touches it (round-1
         // L3 / audit R5-1): the byte cap admits millions of tiny entries, which would make the
@@ -54,11 +50,8 @@ impl VolumeStore {
     /// two independent ciphertexts of the same contents, never a byte-for-byte duplicate.
     pub(super) fn encode_manifest(&self, part: u32, manifest: &Manifest, key: &Key) -> Result<Vec<u8>, StorageError> {
         let plain = Zeroizing::new(serde_json::to_vec(manifest)?); // serialize to JSON bytes, wiped after
-        // `random_bytes::<NONCE_LEN>()` is a generic call: `::<N>` picks the array
-        // length at compile time, returning `[u8; NONCE_LEN]`.
         let nonce = crypto::random_bytes::<NONCE_LEN>()?;
         let ct = crypto::encrypt_with_nonce(key, &nonce, &plain, &manifest_aad(&self.vault_id, part))?;
-        // `with_capacity` pre-allocates the exact size to avoid reallocations.
         let mut blob = Vec::with_capacity(NONCE_LEN + ct.len());
         blob.extend_from_slice(&nonce); // on-disk layout: nonce ‖ ciphertext
         blob.extend_from_slice(&ct);

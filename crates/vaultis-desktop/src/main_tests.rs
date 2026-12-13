@@ -10,23 +10,17 @@
 //! `#[cfg(test)]` on the declaration means this file is compiled ONLY under `cargo test`
 //! — never part of a shipped binary.
 
-// `super::` refers to the parent module (this file), pulling in the private
-// function under test.
 use super::safe_relative_path;
 use std::path::{Component, Path, PathBuf};
 
 /// A path is "contained" if it is relative and has no `..`, root, or drive
 /// component — i.e. it can never escape the directory it is joined to.
-// `p: &Path` is a borrowed (read-only) path. `.components()` yields each path
-// segment; `.all(|c| ...)` is true only if the closure holds for every one.
 fn contained(p: &Path) -> bool {
     !p.is_absolute()
         && p.components()
             .all(|c| !matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
 }
 
-// `#[test]` marks a function as a test case the test runner will execute.
-// `assert_eq!`/`assert!` fail (and thus fail the test) if their condition is not met.
 #[test]
 fn safe_path_normal_tree() {
     let p = safe_relative_path("/statements/2026", "q1.pdf", "id");

@@ -392,11 +392,8 @@ impl GuiApp {
 
         // Deferred actions (kept out of the closures to keep borrows simple).
         if add_asset {
-            // `.trim()` returns a trimmed `&str`; `.to_string()` makes it owned.
             let name = self.new_asset_type.trim().to_string();
-            // `.expect(...)` unwraps the open vault (safe on the config screen).
-            // The call returns `Result<bool, _>`: `Ok(true)` = added,
-            // `Ok(false)` = no-op (duplicate/empty), `Err` = save failure.
+            // `Ok(true)` = added, `Ok(false)` = no-op (duplicate/empty), `Err` = save failure.
             match self.vault.as_mut().expect("vault open on config").add_asset_type(&name) {
                 Ok(true) => {
                     self.status = format!("Added asset/liability type “{name}”.");
@@ -504,13 +501,8 @@ impl GuiApp {
             self.safety_copy_all_vaults();
         }
         if set_volume {
-            // `.parse::<u64>()` parses text into an unsigned 64-bit integer,
-            // returning a `Result` (`Err` if the text is not a number).
             match self.cfg_volume_size.trim().parse::<u64>() {
-                // A "match guard": this arm matches `Ok(mib)` only if `mib >= 1`.
                 Ok(mib) if mib >= 1 => {
-                    // `.saturating_mul` multiplies but clamps at the max instead
-                    // of overflowing/panicking.
                     let bytes = mib.saturating_mul(1024 * 1024);
                     match self.vault.as_mut().expect("vault open on config").set_volume_max_size(bytes) {
                         Ok(()) => {
@@ -520,7 +512,7 @@ impl GuiApp {
                         Err(e) => self.fail(format!("Save failed: {e}")),
                     }
                 }
-                // `_` is the catch-all arm: any other case (parse error, or 0).
+                // Any other case: a parse error, or 0.
                 _ => self.refuse("Enter a whole number of MiB (at least 1)."),
             }
         }

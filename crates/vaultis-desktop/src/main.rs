@@ -6,21 +6,6 @@
 //! lives in the `vaultis` library crate (`src/lib.rs`); this binary is a thin wrapper
 //! over it.
 //!
-//! Notes for readers new to Rust (this `//!` block is a *module doc comment*;
-//! `///` documents the item that follows, `//` is an ordinary line comment):
-//! - Functions here return `anyhow::Result<T>` or `Result<(), E>`. A `Result`
-//!   is either `Ok(value)` or `Err(error)` — Rust has no exceptions, so errors
-//!   are values you return. The `?` operator after an expression means "if this
-//!   is an `Err`, stop and return that error from the current function; if it is
-//!   `Ok`, unwrap the inner value and continue." It is the idiomatic early-return.
-//! - `Option<T>` is `Some(value)` or `None` (a present-or-absent value, like a
-//!   nullable type but checked by the compiler).
-//! - `&T` is a *shared/read-only borrow* of a value owned elsewhere; `&mut T` is
-//!   an *exclusive/writable borrow*. Passing `&x` lets a function read `x`
-//!   without taking ownership (so the caller keeps using it afterwards).
-//! - Secrets are wrapped in `Zeroizing<...>`, which overwrites the memory with
-//!   zeros when the value goes out of scope, so passwords don't linger in RAM.
-//!
 //! Usage:
 //! ```text
 //!   vaultis [DIR]                    launch the graphical UI (default vault if omitted)
@@ -33,23 +18,12 @@
 //!   vaultis --help                  show this help
 //!   vaultis --version               print this build's version and exit
 //! ```
-// Crate-wide attribute: refuse to even compile any `unsafe` block in this crate.
-// `unsafe` is Rust's escape hatch for memory operations the compiler can't verify;
-// forbidding it is a hard guarantee that this security tool stays memory-safe.
 #![forbid(unsafe_code)]
 
-// `use` brings names into scope (like `import`). `{A, B}` imports several at once.
-// `BufRead`/`IsTerminal`/`Write` are *traits* (interfaces): importing a trait makes
-// its methods (e.g. `.read_line()`, `.flush()`, `.is_terminal()`) callable here.
 use std::io::{BufRead, IsTerminal, Write};
-// `PathBuf` is an owned, growable filesystem path (the owned counterpart of the
-// borrowed `&Path`, much like `String` is the owned form of the borrowed `&str`).
 use std::path::{Path, PathBuf};
-// `ExitCode` is the process exit status this `main` returns to the OS.
 use std::process::ExitCode;
 
-// `Zeroize` (trait providing `.zeroize()`) and `Zeroizing` (a wrapper that wipes
-// its contents on drop) — used to scrub passwords/plaintext from memory.
 use zeroize::{Zeroize, Zeroizing};
 
 // The vault-path helpers live in the library so the windowed `vaultis-gui`
@@ -65,11 +39,7 @@ use vaultis::vault;
 #[cfg(feature = "gui")]
 use vaultis::gui;
 
-// `const` is a compile-time constant. `&str` is a borrowed string slice (a view
-// into text); this one points at a string literal baked into the binary. The
-// version is prepended so the help identifies the build it came from. `env!` reads
-// an environment variable AT COMPILE TIME and expands to a string literal, and
-// `concat!` glues literals together — so this costs nothing at run time. `concat!`
+// The version is prepended so the help identifies the build it came from. `concat!`
 // takes literals *only*, which is why the `env!` is spelled out here rather than
 // reusing the shared `VERSION_LINE` constant that `--version` prints.
 const HELP: &str = concat!(
@@ -133,41 +103,24 @@ stored inside the encrypted vault — there are no external configuration files.
 /// Pull an optional `--part N` / `--part=N` flag out of the argument list,
 /// returning the parsed partition index plus the remaining arguments. Errors if
 /// the flag is present but its value is missing or not a non-negative integer.
-// `Vec<String>` is a growable array of owned strings; `args` is taken by value
-// (moved in), so this function consumes the original list. It returns a tuple:
-// the optional parsed partition index and the leftover arguments.
 fn extract_part_flag(args: Vec<String>) -> anyhow::Result<(Option<u32>, Vec<String>)> {
-    // A *closure* (anonymous function). `|v: &str| { ... }` captures nothing and
-    // turns a string into a `u32`. `parse::<u32>()` itself returns a `Result`;
-    // `map_err` rewrites the failure case into our anyhow error message.
-    // `{v:?}` is debug formatting (shows the quoted/escaped string).
     let parse = |v: &str| {
         v.parse::<u32>()
             .map_err(|_| anyhow::anyhow!("--part value must be a non-negative integer, got {v:?}"))
     };
-    // `mut` marks a binding as reassignable/mutable. `None` is the empty `Option`.
     let mut part = None;
     let mut rest = Vec::with_capacity(args.len());
-    // Turn the vector into an iterator we can advance manually with `.next()`.
     let mut it = args.into_iter();
-    // `while let Some(a) = it.next()` loops as long as the iterator yields a value,
-    // binding each one to `a` and stopping when `.next()` returns `None`.
     while let Some(a) = it.next() {
         if a == "--part" {
-            // `--part` expects the next argument to be its value. `.next()` gives an
-            // `Option`; `.ok_or_else(...)` converts a missing `None` into an error,
-            // and the trailing `?` returns that error early if so.
             let v = it.next().ok_or_else(|| anyhow::anyhow!("--part requires a partition number"))?;
             part = Some(parse(&v)?);
-        // `if let Some(v) = ...` runs this branch only when `strip_prefix` matched
-        // (i.e. the arg started with `--part=`), binding the suffix to `v`.
         } else if let Some(v) = a.strip_prefix("--part=") {
             part = Some(parse(v)?);
         } else {
             rest.push(a);
         }
     }
-    // Wrap the successful result in `Ok`; the caller unwraps it with `?` or `match`.
     Ok((part, rest))
 }
 
@@ -176,7 +129,6 @@ fn extract_part_flag(args: Vec<String>) -> anyhow::Result<(Option<u32>, Vec<Stri
 /// what to reclaim; `--history-before DATE`/`--history-all` set the JSON history
 /// retention; `--no-backup`/`--backup DEST` control the pre-compaction backup;
 /// `--dry-run` reports without writing.
-// `#[derive(Default)]` gives an all-false/None starting value via `::default()`.
 #[derive(Default)]
 struct CompactFlags {
     volume: bool,
@@ -254,14 +206,8 @@ fn extract_compact_flags(args: Vec<String>) -> anyhow::Result<(CompactFlags, Vec
 }
 
 fn main() -> ExitCode {
-    // Collect the process arguments, skipping arg 0 (the program name), into a
-    // `Vec<String>`. `.skip(1)` drops the first item; `.collect()` materializes
-    // the iterator into the annotated collection type.
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // `.iter()` borrows each element; `.any(|a| ...)` returns true if the closure
-    // is true for at least one of them. `|a|` is the closure's parameter (here a
-    // `&String`). `{HELP}` interpolates the constant into the formatted output.
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{HELP}");
         return ExitCode::SUCCESS;
@@ -279,10 +225,6 @@ fn main() -> ExitCode {
 
     // Flags may appear anywhere. `--part N` (or `--part=N`) selects one
     // partition for `manifest`/`extract`; extract it (and its value) first.
-    // The `match` both destructures the returned tuple into `(part, args)` and
-    // handles the error case. Note `args` is *shadowed*: a new binding reuses the
-    // same name, deliberately replacing the old `args` from here on. `{e:#}` is
-    // alternate debug formatting (anyhow uses it to print the full error chain).
     let (part, args) = match extract_part_flag(args) {
         Ok(v) => v,
         Err(e) => {
@@ -312,15 +254,10 @@ fn main() -> ExitCode {
     // `.collect()` rebuilds them into a new `Vec<String>`.
     let pos: Vec<String> = args.into_iter().filter(|a| a != "--write").collect();
 
-    // The (optional) positional vault DIRECTORY → its vault.pmv file. This is a
-    // closure capturing `pos`: `.get(i)` returns `Option<&String>` (the i-th arg
-    // if present); `.map(...)` transforms it to a path; `.unwrap_or_else(f)` falls
-    // back to calling `f` (here `default_vault_path`) when the arg was absent.
+    // The (optional) positional vault DIRECTORY → its vault.pmv file.
     let vault_dir_arg = |i: usize| pos.get(i).map(|d| vault_file(d)).unwrap_or_else(default_vault_path);
 
     // `--part` only makes sense for the two partition-aware read commands.
-    // `.first()` borrows the first element (an `Option<&String>`), then `.map`
-    // turns it into an `Option<&str>` for matching below.
     let cmd = pos.first().map(String::as_str);
     if part.is_some() && !matches!(cmd, Some("manifest") | Some("extract")) {
         eprintln!("vaultis error: --part only applies to 'manifest' and 'extract'");
@@ -367,9 +304,6 @@ fn main() -> ExitCode {
         };
     }
 
-    // Dispatch on the subcommand. Matching on `Option<&str>` lets each arm test a
-    // specific command name (with `|` allowing aliases like decrypt/export). The
-    // chosen arm calls the matching handler, and the resulting `Result` is stored.
     let result = match cmd {
         // `decrypt [DIR]` / `manifest [DIR]` — like the sibling commands, reject extra
         // positionals instead of silently ignoring them (an index-based `.get(1)` dropped
@@ -447,34 +381,25 @@ fn main() -> ExitCode {
         }
     };
 
-    // `if let Err(e) = result` runs the block only when the command failed,
-    // binding the error to `e`; otherwise we fall through to the success exit.
     if let Err(e) = result {
         eprintln!("vaultis error: {e:#}");
         return ExitCode::FAILURE;
     }
-    // No trailing semicolon: this expression is the function's return value.
     ExitCode::SUCCESS
 }
 
 /// Decrypt the vault and print its full JSON (including all passwords) to
 /// stdout. Prompts for both passwords on stderr. WARNING: this writes every
 /// stored secret to your terminal in plaintext — see `docs/DESIGN.md` §9.10.
-// Returns `anyhow::Result<()>`: `()` is the empty/"unit" type, so on success there
-// is no meaningful value — the function is run for its effects (printing).
 fn cli_decrypt(path: PathBuf) -> anyhow::Result<()> {
     if !path.exists() {
-        // `bail!` constructs an error and returns it immediately (early exit).
         anyhow::bail!("no vault found at {}", path.display());
     }
     eprintln!("Decrypting {} — this prints all secrets in plaintext.", path.display());
-    // Each `?` returns early if reading the password failed. `pw1`/`pw2` are
-    // `Zeroizing<String>` buffers that wipe themselves when this function ends.
+    // `pw1`/`pw2` wipe themselves when this function ends.
     let pw1 = read_password("Password 1: ")?;
     let pw2 = read_password("Password 2: ")?;
 
-    // Pass the path by shared borrow and the passwords as byte slices (`&[u8]`).
-    // `.as_bytes()` borrows the string's underlying bytes without copying them.
     let vault = OpenVault::export(&path, pw1.as_bytes(), pw2.as_bytes())?;
     // Serialize the (secret-bearing) JSON into a single exactly-sized Zeroizing buffer so no
     // mid-write reallocation strands cleartext in freed heap (see vault::serialize_secret_json),
@@ -492,14 +417,12 @@ fn cli_decrypt(path: PathBuf) -> anyhow::Result<()> {
 /// Decrypt and print the document manifest (the index of stored documents) as
 /// JSON. With `part = Some(n)` only partition `n`'s manifest is decrypted; with
 /// `None`, all of them. Prompts for both passwords; does not modify the vault.
-// `part: Option<u32>` — `Some(n)` for one partition, `None` for all of them.
 fn cli_manifest(path: PathBuf, part: Option<u32>) -> anyhow::Result<()> {
     if !path.exists() {
         anyhow::bail!("no vault found at {}", path.display());
     }
     let pw1 = read_password("Password 1: ")?;
     let pw2 = read_password("Password 2: ")?;
-    // `part` is forwarded unchanged; the library decides one-vs-all from it.
     let entries = OpenVault::export_manifests(&path, pw1.as_bytes(), pw2.as_bytes(), part)?;
     println!("{}", serde_json::to_string_pretty(&entries)?);
     Ok(())
@@ -520,8 +443,6 @@ fn note_safety_copy(v: &OpenVault) {
 }
 
 fn cli_backup(path: PathBuf, dest_dir: PathBuf) -> anyhow::Result<()> {
-    // Both paths passed by shared borrow; the library copies files and returns the
-    // path it created (or an error, which `?` would propagate).
     let backup = vault::backup(&path, &dest_dir)?;
     eprintln!("Backed up to {}", backup.display());
     Ok(())
@@ -723,8 +644,6 @@ fn cli_extract(path: PathBuf, out_dir: PathBuf, part: Option<u32>) -> anyhow::Re
     {
         anyhow::bail!("extract destination must be OUTSIDE the vault directory");
     }
-    // Build a human-readable scope string depending on whether one partition or
-    // all were requested. `format!` returns an owned `String`; `{n}` interpolates.
     let scope = match part {
         Some(n) => format!("partition {n} of {}", path.display()),
         None => path.display().to_string(),
@@ -736,7 +655,6 @@ fn cli_extract(path: PathBuf, out_dir: PathBuf, part: Option<u32>) -> anyhow::Re
     let docs = OpenVault::export_documents(&path, pw1.as_bytes(), pw2.as_bytes(), part)?;
     if docs.is_empty() {
         eprintln!("No documents stored in this vault.");
-        // Early success return: nothing to write.
         return Ok(());
     }
 
@@ -749,23 +667,15 @@ fn cli_extract(path: PathBuf, out_dir: PathBuf, part: Option<u32>) -> anyhow::Re
     // documents on disk in the clear. Run it in a closure so an error can trigger the
     // same partial-cleartext warning as export-tree (audit L1) before propagating.
     let write_docs = || -> anyhow::Result<usize> {
-        // `0usize` is a zero literal typed as `usize` (the pointer-sized unsigned int
-        // used for counts/indices). `mut` because we increment it in the loop.
         let mut written = 0usize;
-        // Iterate over `&docs` (borrowing, so `docs` stays usable afterwards). Each
-        // item is a `(meta, bytes)` tuple that this pattern destructures in place.
         for (meta, bytes) in &docs {
             // The manifest stores one combined virtual path ("/loc/file"); split it
             // back into directory + filename for the sanitizer. Build a SAFE relative
             // path so a crafted manifest can never escape out_dir (no `..`/absolute).
-            // `rsplit_once('/')` returns `Option<(&str, &str)>` — the parts before and
-            // after the last `/`. `.unwrap_or(default)` substitutes the default tuple
-            // when there is no `/` (the whole path is then treated as the filename).
+            // With no `/`, the whole path is the filename.
             let (location, filename) = meta.path.rsplit_once('/').unwrap_or(("", meta.path.as_str()));
             let rel = safe_relative_path(location, filename, &meta.id);
             let dest = vault::unique_export_path(out_dir.join(rel), Some(&meta.id));
-            // `.parent()` is the containing directory, if any. `if let Some(parent)`
-            // runs only when there is one, binding it for use inside the block.
             if let Some(parent) = dest.parent() {
                 // Reject a symlinked intermediate dir before create_dir_all, so a symlink
                 // seeded in a shared OUT dir can't redirect decrypted plaintext outside it.
@@ -1036,11 +946,8 @@ fn fmt_unix(at: i64) -> String {
 /// influenced virtual `location` + `filename`. Splits on both `/` and `\`, drops
 /// empty / `.` / `..` / drive-letter components, so the result can never escape
 /// the output directory. Falls back to the document id if no usable name remains.
-// All three inputs are shared borrows (`&str`): read-only views into strings the
-// caller owns. Returns an owned `PathBuf` built fresh inside.
 fn safe_relative_path(location: &str, filename: &str, id: &str) -> PathBuf {
-    // A nested helper function. Returns `Option<String>`: `Some(name)` for a safe
-    // component, or `None` to signal "drop this component entirely".
+    // `None` means "drop this component entirely".
     fn clean(part: &str) -> Option<String> {
         let p = part.trim();
         if p.is_empty() || p == "." || p == ".." {
@@ -1076,17 +983,15 @@ fn safe_relative_path(location: &str, filename: &str, id: &str) -> PathBuf {
         Some(safe)
     }
     let mut path = PathBuf::new();
-    // Split the directory portion on either separator and append each safe piece.
-    // `if let Some(c)` skips components that `clean` rejected (returned `None`).
+    // Split the directory portion on either separator and append each safe piece;
+    // components `clean` rejects are skipped.
     for part in location.split(['/', '\\']) {
         if let Some(c) = clean(part) {
             path.push(c);
         }
     }
-    // For the filename: split it, run every piece through `clean` keeping only the
-    // `Some` results (`filter_map`), and take the LAST surviving one (`next_back`).
-    // `match` then either appends that name or, if none survived, falls back to an
-    // id-derived name so we always produce a file.
+    // For the filename, take the last piece that survives `clean`; if none does, fall
+    // back to an id-derived name so a file is always produced.
     match filename.split(['/', '\\']).filter_map(clean).next_back() {
         Some(name) => path.push(name),
         None => path.push(format!("{id}.bin")),
@@ -1097,21 +1002,15 @@ fn safe_relative_path(location: &str, filename: &str, id: &str) -> PathBuf {
 /// Prompt (on stderr) and read one password into a self-zeroizing buffer. When
 /// stdin is an interactive terminal the input is read without echo; when piped,
 /// a line is read from stdin (so `printf 'pw1\npw2\n' | vaultis decrypt` works).
-// Returns the password inside a `Zeroizing<String>` so it is wiped on drop.
 fn read_password(prompt: &str) -> anyhow::Result<Zeroizing<String>> {
     eprint!("{prompt}");
-    // `.flush()` forces the prompt out before we block on input; `.ok()` discards
-    // its `Result` (a failed flush here is not worth aborting over).
+    // Show the prompt before blocking on input; a failed flush is not worth an error.
     std::io::stderr().flush().ok();
 
-    // `is_terminal()` (from the `IsTerminal` trait) distinguishes an interactive
-    // TTY from a pipe. The two branches are the function's return value (no
-    // semicolons), so whichever runs supplies the `Result`.
     if std::io::stdin().is_terminal() {
         read_line_no_echo()
     } else {
         let mut line = String::new();
-        // `&mut line` lends the buffer exclusively so `read_line` can append into it.
         let n = std::io::stdin().lock().read_line(&mut line)?;
         // EOF with no bytes (piped fewer lines than prompts) would otherwise yield a SILENT
         // empty password and a confusing downstream AEAD failure — fail loudly instead.
@@ -1128,8 +1027,6 @@ fn read_password(prompt: &str) -> anyhow::Result<Zeroizing<String>> {
 
 /// Read a line from the terminal without echoing it, using crossterm raw mode.
 fn read_line_no_echo() -> anyhow::Result<Zeroizing<String>> {
-    // Function-local `use`: these imports are only in scope inside this function.
-    // `self` in `{self, Event, ...}` imports the `event` module itself too.
     use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 
@@ -1152,13 +1049,9 @@ fn read_line_no_echo() -> anyhow::Result<Zeroizing<String>> {
     // only wipes the final allocation on drop. 256 covers any realistic passphrase (mirrors
     // the GUI's `reserve` mitigation on its secret fields).
     let mut input = Zeroizing::new(String::with_capacity(256));
-    // `loop {}` runs forever until a `break` exits it; `break value` makes the loop
-    // *evaluate to* that value, which is assigned to `outcome` here.
     let outcome: anyhow::Result<()> = loop {
         match event::read() {
-            // Match an `Ok(Event::Key(k))` only when the extra `if` guard holds
-            // (a key *press*, not a release/repeat). The inner `match` then
-            // dispatches on which key it was.
+            // Key presses only, not releases or repeats.
             Ok(Event::Key(k)) if k.kind == KeyEventKind::Press => match k.code {
                 KeyCode::Enter => break Ok(()),
                 // Ctrl+C / Ctrl+D cancel the prompt. In raw mode ISIG is off, so the kernel
@@ -1172,7 +1065,6 @@ fn read_line_no_echo() -> anyhow::Result<Zeroizing<String>> {
                 // Ignore any other control-modified key (Ctrl+U/Ctrl+W/…) instead of inserting a
                 // literal char; only real text reaches the buffer.
                 KeyCode::Char(_) if k.modifiers.contains(KeyModifiers::CONTROL) => {}
-                // `KeyCode::Char(c)` binds the typed character to `c`.
                 KeyCode::Char(c) => input.push(c),
                 KeyCode::Backspace => {
                     input.pop();
@@ -1184,7 +1076,6 @@ fn read_line_no_echo() -> anyhow::Result<Zeroizing<String>> {
                     input.clear();
                     break Err(anyhow::anyhow!("input cancelled"));
                 }
-                // `_` is the wildcard arm: ignore every other key.
                 _ => {}
             },
             // Non-key events are ignored; a read error breaks out carrying the error.
@@ -1395,9 +1286,6 @@ fn crashop(pos: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-// `#[cfg(test)]` is *conditional compilation*: this whole module is compiled only
-// when running `cargo test`, and is absent from the shipped binary. `mod tests` is
-// an inline submodule grouping the unit tests.
 #[cfg(test)]
 #[path = "main_tests.rs"]
 mod tests;
