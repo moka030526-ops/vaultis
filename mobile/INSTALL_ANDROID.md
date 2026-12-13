@@ -42,6 +42,9 @@ Android Studio, its SDK + NDK and a JDK 17 work just as well.
 
 ```bash
 source ~/toolchains/env.sh
+# Rust 1.100+ keeps build-script output where the Gobley plugin no longer finds it;
+# this asks cargo for the old layout (harmless on older Rust).
+export __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT=1
 mobile/gradlew -p mobile :composeApp:assembleDebug
 ```
 

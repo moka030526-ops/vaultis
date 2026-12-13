@@ -28,6 +28,14 @@ copy before its first change.
   vault does not. A vault last saved by an earlier release shows "not recorded yet" until its
   next change. The format version is unchanged: earlier releases ignore the new field.
 
+### Fixed
+
+- **The Android app builds again on Rust 1.100 or later.** Rust 1.100 moved where cargo
+  keeps build-script output, and the Gradle plugin that builds the Rust library for Android
+  (Gobley 0.3.7, its newest release) still looks in the old place, so the build stopped
+  with a missing-file error. CI and the build instructions now ask cargo for its old layout
+  (`__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT=1`). The desktop app was not affected.
+
 ### Security
 
 - **Dependencies updated for advisories published since 0.6.2.** `serde_json` 1.0.150 →
