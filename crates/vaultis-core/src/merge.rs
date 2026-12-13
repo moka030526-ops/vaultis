@@ -30,8 +30,8 @@
 //! `updated_at` is attacker-controlled in a crafted source vault, so recency is treated as
 //! **advisory only**: the real authorization is the user previewing the [`MergePlan`] and
 //! explicitly accepting it. Every blob id/path copied from the source is validated against
-//! the same allowlists `import_tree` uses, and blobs are re-encrypted under the destination
-//! key (never byte-copied). See `vault/merge_from.rs` for the apply path.
+//! the same allowlists the storage layer enforces, and blobs are re-encrypted under the
+//! destination key (never byte-copied). See `vault/merge_from.rs` for the apply path.
 
 use std::collections::HashSet;
 

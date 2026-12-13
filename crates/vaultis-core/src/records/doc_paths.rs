@@ -183,9 +183,7 @@ pub(crate) fn is_spoofy_format_char(c: char) -> bool {
 /// merge preview the user authorizes, or a real on-disk filename. Unlike [`doc_filename`] it
 /// does NOT touch separators/whitespace or cap length; it only neutralizes the invisible/bidi
 /// spoof set, so it is safe to apply to an arbitrary display label without otherwise mangling it.
-/// `pub` (not `pub(crate)`) so the desktop CLI `extract` (main.rs) can apply the same
-/// neutralization to a filename derived from an untrusted manifest path.
-pub fn display_safe(s: &str) -> String {
+pub(crate) fn display_safe(s: &str) -> String {
     s.chars().map(|c| if c.is_control() || is_spoofy_format_char(c) { '_' } else { c }).collect()
 }
 
@@ -195,15 +193,10 @@ pub fn display_safe(s: &str) -> String {
 /// console), so it must be neutralized before becoming a real filesystem path component on
 /// export — otherwise an heir extracting on Windows gets an I/O error instead of the document.
 ///
-/// `pub` so the desktop `extract` CLI shares this one definition rather than keeping its own
-/// copy (which had drifted: it recognized a shorter list and *dropped* the offending
-/// component instead of renaming it, so the same vault extracted to a different tree
-/// depending on which front-end wrote it — audit 2026-07-25 round 2).
-///
 /// Two forms beyond the classic list are covered because Windows folds them onto a device:
 /// the console handles `CONIN$`/`CONOUT$`, and the SUPERSCRIPT digit spellings `COM¹`/`COM²`/
 /// `COM³` (U+00B9/U+00B2/U+00B3), which its path canonicalization maps to `COM1`/`COM2`/`COM3`.
-pub fn is_windows_reserved_name(name: &str) -> bool {
+pub(crate) fn is_windows_reserved_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name);
     // Uppercase, and fold the superscript digits onto their ASCII twins, so `com¹` is
     // recognized as `COM1`. Both source chars are 2 bytes and both replacements are 1, so

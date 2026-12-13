@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
-# Assemble vaultis.app from already-built binaries. Runs on macOS only (it needs lipo,
-# sips, iconutil and codesign, which ship with the Xcode command-line tools).
+# Assemble vaultis.app from an already-built binary. Runs on macOS only (it needs sips,
+# iconutil and codesign, which ship with the Xcode command-line tools).
 #
-#   packaging/macos/make-app.sh OUT_DIR VERSION GUI_BIN CLI_BIN SAMPLE_VAULT_DIR
+#   packaging/macos/make-app.sh OUT_DIR VERSION GUI_BIN SAMPLE_VAULT_DIR
 #
 #   OUT_DIR           where vaultis.app is written (an existing one there is replaced)
 #   VERSION           the version the bundle reports, e.g. 0.4.0 (a leading v is dropped)
-#   GUI_BIN, CLI_BIN  the vaultis-gui and vaultis executables -- normally universal
-#                     binaries already joined with lipo (see .github/workflows/release.yml)
+#   GUI_BIN           the vaultis-gui executable -- normally a universal binary already
+#                     joined with lipo (see .github/workflows/release.yml)
 #   SAMPLE_VAULT_DIR  the seeded practice vault, or "" to ship without one
 #
 # The layout it produces:
 #
 #   vaultis.app/Contents/Info.plist
 #   vaultis.app/Contents/MacOS/vaultis-gui          the app (CFBundleExecutable)
-#   vaultis.app/Contents/MacOS/vaultis              the console binary: the CLI
 #   vaultis.app/Contents/Resources/vaultis.icns
 #   vaultis.app/Contents/Resources/sample-vault/    copied out on first use, never opened
 #                                                   in place (see launch::sample_vault_dir)
@@ -28,16 +27,15 @@
 
 set -euo pipefail
 
-if [ "$#" -ne 5 ]; then
-    sed -n '2,13p' "$0" >&2
+if [ "$#" -ne 4 ]; then
+    sed -n '2,12p' "$0" >&2
     exit 2
 fi
 
 OUT_DIR=$1
 VERSION=${2#v}
 GUI_BIN=$3
-CLI_BIN=$4
-SAMPLE=$5
+SAMPLE=$4
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 ICON_PNG="$HERE/../icons/vaultis-locked.png"
@@ -47,7 +45,6 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 install -m 0755 "$GUI_BIN" "$APP/Contents/MacOS/vaultis-gui"
-install -m 0755 "$CLI_BIN" "$APP/Contents/MacOS/vaultis"
 
 # The bundle's version strings must be numeric (CFBundleVersion is compared
 # component-wise by LaunchServices), so a prerelease suffix or a dev- label is cut off
@@ -89,13 +86,10 @@ if [ -n "$SAMPLE" ]; then
 fi
 
 if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
-    # Inside-out: the helper binary first, then the bundle (which seals the main
-    # executable and every resource). --deep is deprecated for signing and not used.
-    codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" \
-        "$APP/Contents/MacOS/vaultis"
+    # Signing the bundle seals its main executable and every resource. --deep is
+    # deprecated for signing and not needed: the bundle has no nested code.
     codesign --force --timestamp --options runtime --sign "$MACOS_SIGN_IDENTITY" "$APP"
 else
-    codesign --force --sign - "$APP/Contents/MacOS/vaultis"
     codesign --force --sign - "$APP"
 fi
 codesign --verify --strict --verbose=2 "$APP"

@@ -211,7 +211,7 @@ pub(super) fn read_header_of(path: &Path) -> Result<Header, VaultError> {
     use std::io::Read;
     // O_NOFOLLOW: recovery candidates (mirror/bakN) live in the same vault directory the
     // storage layer already treats as attacker-reachable; every other read of that dir uses
-    // O_NOFOLLOW (read_bounded, append_frame, the lock). This was the lone recovery read that
+    // O_NOFOLLOW (read_bounded_nofollow, append_frame, the lock). This was the lone recovery read that
     // followed a final-component symlink — close it so a planted `vault.pmv.mirror -> /etc/…`
     // can't redirect the read. (On non-unix, a plain open.)
     let mut f = open_read_nofollow(path)?;
@@ -222,8 +222,8 @@ pub(super) fn read_header_of(path: &Path) -> Result<Header, VaultError> {
 
 /// Open a file for reading WITHOUT following a final-component symlink (O_NOFOLLOW on unix;
 /// plain open elsewhere). Used by the redundancy-recovery candidate reads, whose paths sit
-/// in the attacker-reachable vault directory — matching the discipline in `read_bounded`
-/// and `storage::append_frame`.
+/// in the attacker-reachable vault directory — matching the discipline in
+/// `read_bounded_nofollow` and `storage::append_frame`.
 pub(super) fn open_read_nofollow(path: &Path) -> std::io::Result<fs::File> {
     #[cfg(unix)]
     {
@@ -241,11 +241,10 @@ pub(super) fn open_read_nofollow(path: &Path) -> std::io::Result<fs::File> {
 /// exactly-sized [`Zeroizing`] buffer so the plaintext (every password) is never stranded
 /// in freed heap. `serde_json::to_vec`/`to_string_pretty` start from an empty `Vec` and
 /// grow it by reallocation, freeing each smaller buffer WITHOUT zeroizing — leaving partial
-/// cleartext JSON fragments behind on every save/export/decrypt. To avoid that we measure
-/// the exact serialized length first (a counting pass that holds NO plaintext buffer), then
-/// serialize once into a buffer pre-sized to exactly that length, so it never reallocates.
-/// `pub` so the desktop CLI's `decrypt` can reuse the same hardened path.
-pub fn serialize_secret_json<T: serde::Serialize>(value: &T, pretty: bool) -> Result<Zeroizing<Vec<u8>>, serde_json::Error> {
+/// cleartext JSON fragments behind on every save. To avoid that we measure the exact
+/// serialized length first (a counting pass that holds NO plaintext buffer), then serialize
+/// once into a buffer pre-sized to exactly that length, so it never reallocates.
+pub(crate) fn serialize_secret_json<T: serde::Serialize>(value: &T) -> Result<Zeroizing<Vec<u8>>, serde_json::Error> {
     // A `Write` sink that only counts bytes — no allocation, so the measuring pass can't
     // strand plaintext.
     struct CountingWriter(usize);
@@ -259,19 +258,11 @@ pub fn serialize_secret_json<T: serde::Serialize>(value: &T, pretty: bool) -> Re
         }
     }
     let mut counter = CountingWriter(0);
-    if pretty {
-        serde_json::to_writer_pretty(&mut counter, value)?;
-    } else {
-        serde_json::to_writer(&mut counter, value)?;
-    }
+    serde_json::to_writer(&mut counter, value)?;
     // capacity == exact len => the second (real) pass never grows the Vec, so no smaller
     // buffer is ever freed unwiped. The whole buffer is zeroized on drop.
     let mut buf = Zeroizing::new(Vec::<u8>::with_capacity(counter.0));
-    if pretty {
-        serde_json::to_writer_pretty(&mut *buf, value)?;
-    } else {
-        serde_json::to_writer(&mut *buf, value)?;
-    }
+    serde_json::to_writer(&mut *buf, value)?;
     Ok(buf)
 }
 
@@ -286,7 +277,7 @@ pub(super) fn write_vault_file(
 ) -> Result<(), VaultError> {
     // Serialize the vault to JSON bytes (wiped on drop, no realloc strand), pick a fresh
     // random nonce, and build the header.
-    let plaintext = serialize_secret_json(vault, false)?;
+    let plaintext = serialize_secret_json(vault)?;
     let nonce = crypto::random_bytes::<NONCE_LEN>()?;
     let header = Header { params, salt: *salt, nonce };
     let header_bytes = header.to_bytes();

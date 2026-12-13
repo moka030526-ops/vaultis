@@ -4,7 +4,7 @@
 use super::*;
 
 // Shared with the storage engine (see `crate::fsutil`). `harden_dir` and
-// `read_bounded_nofollow` stay public here, so the CLI and the GUI reach them as before.
+// `read_bounded_nofollow` stay public here for the desktop app.
 pub use crate::fsutil::{harden_dir, read_bounded_nofollow};
 pub(super) use crate::fsutil::rand_suffix;
 
@@ -19,7 +19,6 @@ pub(super) fn sibling_tmp(path: &Path) -> Result<PathBuf, VaultError> {
 }
 
 // --- Cross-platform file hardening (compile on Windows + Linux) --------------
-// `pub` so the CLI binary (a separate crate over this library) can reuse them.
 
 #[cfg(unix)]
 pub fn harden_file(path: &Path) -> std::io::Result<()> {
@@ -59,8 +58,8 @@ pub(super) fn write_new_file(path: &Path, part1: &[u8], part2: &[u8]) -> Result<
 }
 
 /// Return `p` if it does not exist, else a sibling with a `_N` suffix, so an export
-/// never silently overwrites an existing file. The CLI's `extract` uses it too, with each
-/// document's id as `fallback_token` (audit R5-2).
+/// never silently overwrites an existing file. `fallback_token` (a document id) names
+/// the file once the `_N` range is exhausted (audit R5-2).
 pub fn unique_export_path(p: PathBuf, fallback_token: Option<&str>) -> PathBuf {
     if !p.exists() {
         return p;
@@ -98,7 +97,7 @@ pub fn write_export_bytes(dir: &Path, filename: &str, data: &[u8]) -> Result<Pat
     // Refuse a symlinked export dir: the CSV carries every password in cleartext, and
     // create_dir_all + harden_dir both follow a symlink, so without this a pre-planted
     // symlink at `dir` would redirect the plaintext CSV outside the chosen directory and
-    // chmod the target 0700 (audit R4-1, same root guard as export_tree / backup).
+    // chmod the target 0700 (audit R4-1, same root guard as backup).
     reject_symlink_dir(dir)?;
     fs::create_dir_all(dir)?;
     harden_dir(dir); // best-effort 0700 on the export dir (no-op off unix)

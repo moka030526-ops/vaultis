@@ -37,8 +37,8 @@
 #   sudo tests/dmflakey_powerloss.sh
 #
 # Optional env vars:
-#   VAULTIS_BIN=/path/to/vaultis   use a prebuilt binary (must be built with
-#                                   `--features fault-injection`; default: build it)
+#   VAULTIS_BIN=/path/to/vaultis-testkit   use a prebuilt test helper (it only exists
+#                                   with `--features fault-injection`; default: build it)
 #   BACKING_DIR=/var/tmp            where the backing image lives (real storage is best;
 #                                   it is the simulated "disk")
 #   KEEP=1                          don't tear down the dm/loop devices on exit (debug)
@@ -78,22 +78,23 @@ for t in dmsetup losetup mkfs.ext4 mount umount blockdev; do
   command -v "$t" >/dev/null || { echo "ERROR: missing required tool: $t" >&2; exit 2; }
 done
 
-# Build (or locate) the test binary. It needs the fault-injection feature for __crashop.
+# Build (or locate) the test helper, vaultis-testkit, which runs the `crashop` scenarios.
+# It only exists with the fault-injection feature, so no shipped build contains it.
 # NOTE: `sudo` usually strips ~/.cargo/bin from PATH, so plain `cargo` is often NOT
 # found when this script runs as root. We therefore build as the invoking user
 # (SUDO_USER) via a login shell — which puts cargo on PATH and keeps build artifacts
 # user-owned — or fall back to a prebuilt binary / an explicit VAULTIS_BIN.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PREBUILT="$SCRIPT_DIR/target/release/vaultis"
+PREBUILT="$SCRIPT_DIR/target/release/vaultis-testkit"
 BIN="${VAULTIS_BIN:-}"
 if [[ -z "$BIN" ]]; then
   if command -v cargo >/dev/null 2>&1; then
-    log "Building vaultis (--release --features fault-injection)"
-    ( cd "$SCRIPT_DIR" && cargo build --release --features fault-injection >&2 )
+    log "Building vaultis-testkit (--release --features fault-injection)"
+    ( cd "$SCRIPT_DIR" && cargo build --release -p vaultis --bin vaultis-testkit --features fault-injection >&2 )
     BIN="$PREBUILT"
   elif [[ -n "${SUDO_USER:-}" ]] && sudo -u "$SUDO_USER" bash -lc 'command -v cargo' >/dev/null 2>&1; then
-    log "Building vaultis as user '$SUDO_USER' (cargo not on root's PATH)"
-    sudo -u "$SUDO_USER" bash -lc "cd '$SCRIPT_DIR' && cargo build --release --features fault-injection" >&2
+    log "Building vaultis-testkit as user '$SUDO_USER' (cargo not on root's PATH)"
+    sudo -u "$SUDO_USER" bash -lc "cd '$SCRIPT_DIR' && cargo build --release -p vaultis --bin vaultis-testkit --features fault-injection" >&2
     BIN="$PREBUILT"
   elif [[ -x "$PREBUILT" ]]; then
     echo "cargo not found under sudo; using the existing prebuilt binary." >&2
@@ -103,8 +104,8 @@ if [[ -z "$BIN" ]]; then
 ERROR: cargo not found (sudo drops ~/.cargo/bin from PATH) and no prebuilt binary at:
   $PREBUILT
 Build it once as your NORMAL user, then re-run the harness pointing at it:
-  cargo build --release --features fault-injection
-  sudo VAULTIS_BIN="\$PWD/target/release/vaultis" tests/dmflakey_powerloss.sh
+  cargo build --release -p vaultis --bin vaultis-testkit --features fault-injection
+  sudo VAULTIS_BIN="\$PWD/target/release/vaultis-testkit" tests/dmflakey_powerloss.sh
 MSG
     exit 2
   fi
@@ -162,7 +163,7 @@ run_case() {
   rm -rf "$vault"; mkdir -p "$vault"
 
   # 1) Baseline: create the vault + one committed, fsync'd document. Force it durable.
-  "$BIN" __crashop "$setup" "$vault" >/dev/null 2>&1
+  "$BIN" crashop "$setup" "$vault" >/dev/null 2>&1
   sync; sync
 
   # 2) Run the operation; abort it mid-commit at `label` (or run it fully if empty).
@@ -170,17 +171,17 @@ run_case() {
   #    The abort (SIGABRT) is EXPECTED — wrap it in a sub-bash whose stderr is dropped
   #    so the shell's "Aborted (core dumped)" job notice does not clutter the output.
   if [[ -n "$label" ]]; then
-    bash -c 'PMVAULT_CRASH_AT="$1" "$2" __crashop "$3" "$4" >/dev/null 2>&1' _ \
+    bash -c 'PMVAULT_CRASH_AT="$1" "$2" crashop "$3" "$4" >/dev/null 2>&1' _ \
       "$label" "$BIN" "$op" "$vault" 2>/dev/null || true
   else
-    "$BIN" __crashop "$op" "$vault" >/dev/null 2>&1 || true
+    "$BIN" crashop "$op" "$vault" >/dev/null 2>&1 || true
   fi
 
   # 3) Power loss: drop everything that was not fsync'd.
   power_loss_remount
 
   # 4) Recovery must succeed and the committed document must be intact.
-  if "$BIN" __crashop verify "$vault" >/dev/null 2>&1; then
+  if "$BIN" crashop verify "$vault" >/dev/null 2>&1; then
     ok "$desc"
   else
     bad "$desc  (vault did not recover cleanly — possible missing fsync / ordering bug)"

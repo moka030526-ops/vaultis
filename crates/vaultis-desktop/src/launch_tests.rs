@@ -50,15 +50,14 @@ fn resolve_interactive_reads_dir_and_write_flag() {
     assert!(w);
 
     // A directory whose NAME begins with '-' is still recognized (only the exact known
-    // flags are treated as flags), so this binary opens the same vault the console
-    // binary would — not the silent default.
+    // flags are treated as flags) — not the silent default.
     let (p, w) = opened(&["-weird-dir".into()]);
     assert_eq!(p, PathBuf::from("-weird-dir/vault.pmv"));
     assert!(!w);
 }
 
 /// The four print-and-exit tokens must be ANSWERED, never resolved as a vault
-/// directory. Before audit 2026-07-29 round 2 (L-1) only the console binary knew
+/// directory. Before audit 2026-07-29 round 2 (L-1) the windowed binary did not know
 /// them, so `vaultis-gui --version` opened `--version/vault.pmv` — and on Windows,
 /// where the GUI subsystem swallows stderr, it did so with no message at all.
 #[test]
@@ -75,15 +74,14 @@ fn resolve_interactive_answers_help_and_version_instead_of_opening_them() {
             "{tok} must be answered, not treated as a vault DIR"
         );
     }
-    // They win from any position, and over the other flags — the same precedence the
-    // console binary applies, so a shared command line means the same thing to both.
+    // They win from any position, and over the other flags.
     assert!(matches!(
         resolve_interactive(&["/v".into(), "--write".into(), "--version".into()]),
         Ok(Interactive::Version)
     ));
     assert!(
         matches!(resolve_interactive(&["--version".into(), "--help".into()]), Ok(Interactive::Help)),
-        "--help outranks --version, as in main.rs"
+        "--help outranks --version"
     );
     // And a directory whose name merely RESEMBLES one of them is still a directory.
     let Ok(Interactive::Open { path, .. }) = resolve_interactive(&["--versions".into()]) else {
@@ -109,7 +107,6 @@ fn wants_write_is_true_only_for_the_exact_write_flag() {
     let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<String>>();
     assert!(!wants_write(&a(&[])), "no arguments = read-only");
     assert!(!wants_write(&a(&["/some/dir"])), "a vault dir alone = read-only");
-    assert!(!wants_write(&a(&["decrypt", "/some/dir"])), "a subcommand alone = read-only");
     assert!(!wants_write(&a(&["--writ", "--write=yes", "-w", "--WRITE"])), "near-misses = read-only");
     assert!(wants_write(&a(&["--write"])));
     assert!(wants_write(&a(&["/some/dir", "--write"])));
@@ -118,8 +115,7 @@ fn wants_write_is_true_only_for_the_exact_write_flag() {
 
 #[test]
 fn resolve_interactive_refuses_the_removed_tui_flag() {
-    // The terminal UI is gone; `--tui` is an error with a pointer to its replacement, in
-    // the windowed binary exactly as in the console one.
+    // The terminal UI is gone; `--tui` is an error with a pointer to its replacement.
     for args in [vec!["--tui"], vec!["/a", "--tui"], vec!["--tui", "--write", "/a"]] {
         let args: Vec<String> = args.into_iter().map(String::from).collect();
         match resolve_interactive(&args) {

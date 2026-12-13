@@ -6,8 +6,8 @@
 #                      [--allow-prerelease]
 #
 # A release IS a tag push: .github/workflows/release.yml fires on `v*`, builds
-# vaultis.exe and vaultis-gui.exe on a windows-latest runner, zips them with the two
-# icons and make-shortcuts.ps1, and publishes that zip plus its .sha256 as a GitHub
+# vaultis-gui.exe on a windows-latest runner, zips it with the two icons and
+# make-shortcuts.ps1, and publishes that zip plus its .sha256 as a GitHub
 # Release. get_vaultis.bat then installs whatever /releases/latest points at — so a
 # bad tag is not a local mistake, it is the thing every user downloads next.
 #
@@ -51,7 +51,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-# The crate that produces both shipped binaries — `cargo build -p vaultis --bins` in
+# The crate that produces the shipped app — `cargo build -p vaultis --bins` in
 # release.yml — so its version is the one a tag has to agree with.
 VERSION_CRATE="crates/vaultis-desktop/Cargo.toml"
 WORKFLOW="release.yml"

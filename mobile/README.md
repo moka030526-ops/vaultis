@@ -59,7 +59,7 @@ The repository is a Cargo workspace:
 |-------|------|
 | `crates/vaultis-core` | Headless, audited vault core. No UI/OS deps. `#![forbid(unsafe_code)]`. Reused by every front-end. |
 | `crates/vaultis-ffi`  | Thin UniFFI wrapper (opaque `Vault`, flat DTOs, no-leak error mapping). The only crate that allows `unsafe` (the UniFFI scaffolding). |
-| `crates/vaultis-desktop` | The existing CLI + ratatui TUI + egui GUI binaries (`vaultis`, `vaultis-gui`). |
+| `crates/vaultis-desktop` | The desktop app (`vaultis-gui`, egui). |
 | `mobile/`              | This Compose Multiplatform Gradle project. Points Gobley at `crates/vaultis-ffi`. |
 
 The mobile UI lives entirely in Kotlin (`mobile/composeApp/src/commonMain`); the
@@ -131,8 +131,8 @@ framework Gradle produces, and run. See `mobile/iosApp/README.md`.
 vaultis **never syncs** — there is no cloud, no network permission, no account.
 To view your vault on the phone you move the encrypted files yourself:
 
-1. On desktop, make a backup (`vaultis backup <vault> <dir>`) — it copies the
-   encrypted `vault.pmv` + `manifest/` + `volume/` folder.
+1. On desktop, make a backup (Config → Backup → **Backup now**) — it copies the
+   encrypted `vault.pmv` + `manifest/` + `volume/` into a timestamped folder.
 2. Copy that folder into the app's private storage:
    - **Android:** `adb push <vault-folder>/. /data/data/com.vaultis/files/vault/`
      (debug builds; on a real device use the in-app import — *roadmap*).

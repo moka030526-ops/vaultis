@@ -119,6 +119,9 @@ impl GuiApp {
                 Some(format!("No vault here, and this is read-only. {} to create one.", self.how_to_write()));
             return;
         }
+        // What to tell the user about a non-default or rejected KDF cost, shown once the vault
+        // exists: on Windows the status line is the only place it can be seen.
+        let mut kdf_note = None;
         let result = if creating {
             let (pw1, pw2) = match self.confirmed_passwords() {
                 Ok(p) => p,
@@ -127,7 +130,9 @@ impl GuiApp {
                     return;
                 }
             };
-            OpenVault::create(self.path.clone(), pw1.as_bytes(), pw2.as_bytes(), crate::kdf_params_for_new_vault())
+            let (kdf, note) = self.kdf_request.resolve();
+            kdf_note = note;
+            OpenVault::create(self.path.clone(), pw1.as_bytes(), pw2.as_bytes(), kdf)
         } else {
             OpenVault::open_with(
                 self.path.clone(),
@@ -156,7 +161,10 @@ impl GuiApp {
                 self.status = if let Some(notice) = recovered {
                     notice
                 } else if creating {
-                    "New vault created.".to_string()
+                    match kdf_note.take() {
+                        Some(note) => format!("New vault created. · {note}"),
+                        None => "New vault created.".to_string(),
+                    }
                 } else if v.previous_access() == 0 {
                     "Vault unlocked.".to_string()
                 } else {

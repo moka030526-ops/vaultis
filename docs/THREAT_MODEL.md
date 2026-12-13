@@ -114,15 +114,21 @@ Two things stand in their way:
 ### If you want to turn it up
 
 The Argon2id cost is baked into a vault when it is **created** and cannot be changed
-afterwards without re-creating it. It can be raised at creation time:
+afterwards without re-creating it. It can be raised at creation time: start the app in
+edit mode with the cost set, and create the vault from its lock screen.
 
 ```bash
-VAULTIS_KDF_MCOST_MIB=256 VAULTIS_KDF_TCOST=4 vaultis import-tree <mirror> <new-vault-dir>
+VAULTIS_KDF_MCOST_MIB=256 VAULTIS_KDF_TCOST=4 vaultis-gui --write
 ```
+
+To move an existing vault onto the new cost, create a new vault that way, then bring
+everything across with Config → *Update from another vault*: every record, with its
+history, and every attached document. The old vault's settings and audit log stay behind.
 
 Accepted range: **1–512 MiB** memory, **1–16** passes. Anything outside it, or unparseable,
 falls back to the default with a warning rather than writing a vault the reader would
-refuse.
+refuse. The app says which cost it used in its status line once the vault is created
+(and on stderr, for a terminal launch).
 
 **Think hard before raising it.** That cost is paid on *every* open, forever, on *every*
 device. A 512 MiB vault may be openable on your desktop and simply refuse to open on a

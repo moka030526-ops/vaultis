@@ -7,6 +7,11 @@ the estate-vault codebase (workspace: `vaultis-core`, `vaultis-desktop`,
 > **2026-10-10 — the terminal UI (`vaultis --tui`, `ui.rs`) has since been removed.**
 > TUI findings below are the historical record of what was found and fixed at the time.
 
+> **2026-12-13 — the command-line program (`vaultis`, `main.rs`) has since been removed**,
+> with the core code only it used: the plaintext mirror (`export_tree`/`import_tree`), the
+> whole-vault JSON dump and bulk extraction. Findings about them below are likewise the
+> historical record.
+
 > **Scope and honesty.** This report describes the assurance work performed and the
 > defects it found and fixed. It is **not** a proof that the code is bug-free — no
 > such proof exists for software of this size. What it does establish is that several
@@ -462,7 +467,7 @@ instead, which CI does not do at all.
 | A-10 | `remove_document` tombstone not single-fault durable | A crash between `storage.remove` (durable) and the caller's `vault.save()` drops the tombstone; only a SECOND fault (later manifest-loss rebuild) could then resurrect the frame. Narrow double-fault; the caller-saves contract is deliberate (batch deletes). Documented rather than restructured. |
 | A-11 | `rotate_generations` could lose the newest backup on a failed `bak1` write | Re-examined: the current shift-then-write order NEVER destroys an existing generation — a failed `bak1` write only fails to ADD the just-rotated-out primary, which the next save re-rings. The "write bak1 first" alternative would be the actual bug (it overwrites `bak1` before shifting). Left as-is. |
 | A-12 | Redundancy recovery runs up to ~4× Argon2 on a failed open when copies exist (co-located timing signal) | Bounded by `MAX_RECOVERY_SALTS`; leaks only "redundancy is on + primary didn't decrypt", NOT password correctness (the extra work fires for any failing password equally). Accepted for the offline local threat model. |
-| A-13 | CLI prints distinct `VaultError` messages (wrong-password vs corrupt) | The CLI is a local diagnostic surface (`verify`/`manifest` exist *to* report structural state) and CLI access already implies file access; the no-oracle property is enforced where it matters — the FFI (R-3) and now the desktop unlock (A-3). Left verbose by design. |
+| A-13 | CLI prints distinct `VaultError` messages (wrong-password vs corrupt) | The CLI is a local diagnostic surface (`verify`/`manifest` exist *to* report structural state) and CLI access already implies file access; the no-oracle property is enforced where it matters — the FFI (R-3) and now the desktop unlock (A-3). Left verbose by design. **Moot since 2026-12-13: the command-line program was removed.** |
 | A-14 | `account_tree` group build is O(N²) in distinct group count | Linear `child_mut` scan; ~165 ms only at 8 000 *distinct* owners (far past estate scale; the GUI rebuilds it per frame only when grouped). Not worth a `HashMap` index at realistic sizes. |
 | A-15 | egui revealed-field galley / cross-platform clipboard-history residues | Platform-inherent: a revealed password is laid into egui's font galley cache (not zeroizable without patching egui), and the `exclude_from_history` clipboard hint is best-effort on macOS/Windows. Mitigations in place; documented as residual. |
 | B-3 | TUI redundancy field accepts an unbounded number (GUI offers a 0–5 combo) | Not a bug: `set_redundancy` clamps to `MAX_REDUNDANCY` (10) and the success line re-reads the applied value, so no false success and no oversized ring — just a cosmetic GUI/TUI input asymmetry. Left as-is. |

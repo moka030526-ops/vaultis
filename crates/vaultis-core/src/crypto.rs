@@ -80,9 +80,9 @@ impl KdfParams {
     pub const MAX_P_COST: u32 = 16;
 
     /// Reject parameters outside the sane bounds above. Called on BOTH the read path
-    /// (`Header::parse`, a pre-derivation DoS guard) AND the write paths
-    /// (`create`/`import_tree`) so a vault can never be WRITTEN with params the reader
-    /// would later refuse — which would otherwise make it permanently unopenable.
+    /// (`Header::parse`, a pre-derivation DoS guard) AND the write path (`create`) so a
+    /// vault can never be WRITTEN with params the reader would later refuse — which would
+    /// otherwise make it permanently unopenable.
     pub fn validate(&self) -> Result<(), CryptoError> {
         if self.m_cost < Self::MIN_M_COST
             || self.m_cost > Self::MAX_M_COST

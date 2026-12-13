@@ -1,7 +1,7 @@
-//! Force-kill / abrupt-shutdown crash-recovery tests against the REAL binary.
+//! Force-kill / abrupt-shutdown crash-recovery tests in a real separate process.
 //!
-//! Each test spawns `vaultis __crashop <scenario> <dir>` (a hidden, test-only
-//! subcommand) with `PMVAULT_CRASH_AT=<label>` set, so the child performs a real
+//! Each test spawns `vaultis-testkit crashop <scenario> <dir>` (a test-only binary that
+//! never ships) with `PMVAULT_CRASH_AT=<label>` set, so the child performs a real
 //! vault operation and is aborted (`std::process::abort` — no `Drop`, no flush,
 //! like a `SIGKILL`/power cut) at the chosen commit step. The parent then reopens
 //! the vault in-process and asserts it recovered: it is openable, the previously
@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use vaultis::vault::OpenVault;
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_vaultis")
+    env!("CARGO_BIN_EXE_vaultis-testkit")
 }
 
 /// A unique throwaway vault directory.
@@ -36,19 +36,19 @@ fn vault_pmv(dir: &Path) -> PathBuf {
     dir.join("vault.pmv")
 }
 
-/// Run `__crashop <scenario> <dir>` with an optional crash label. Returns whether
+/// Run `crashop <scenario> <dir>` with an optional crash label. Returns whether
 /// the child exited successfully (false == aborted by the fault point / errored).
 fn run_crashop(dir: &Path, scenario: &str, crash_at: Option<&str>) -> bool {
     let mut cmd = Command::new(bin());
-    cmd.args(["__crashop", scenario, dir.to_str().unwrap()]);
+    cmd.args(["crashop", scenario, dir.to_str().unwrap()]);
     if let Some(label) = crash_at {
         cmd.env("PMVAULT_CRASH_AT", label);
     }
-    cmd.status().expect("spawn __crashop").success()
+    cmd.status().expect("spawn crashop").success()
 }
 
 /// The content `setup` stores as the referenced document (doc-one == 0xA1 x40_000).
-/// Must match the `body` size in main.rs::crashop — ~40 KB so that, at the 64 KiB volume
+/// Must match the `body` size in vaultis-testkit.rs's crashop — ~40 KB so that, at the 64 KiB volume
 /// floor, doc-two rolls into a SEPARATE partition (exercising new-volume creation).
 fn doc_one() -> Vec<u8> {
     vec![0xA1u8; 40_000]

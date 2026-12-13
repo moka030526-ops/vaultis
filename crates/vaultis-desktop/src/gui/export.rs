@@ -44,8 +44,7 @@ impl GuiApp {
         // than reporting a bare success.
         // Refuses an unset directory AND one inside the vault folder: this CSV is
         // unencrypted and carries every password, so it must never land where the user's
-        // next backup of the vault picks it up (the same rule the CLI's extract/export-tree
-        // enforce).
+        // next backup of the vault picks it up.
         let dir = match crate::checked_export_dir(&self.path, &self.export_dir) {
             Ok(d) => d,
             Err(msg) => {

@@ -10,10 +10,6 @@
 /// the marker Mac clipboard managers (Maccy, Raycast, Alfred, Paste…) honour by not
 /// recording the entry. On Windows this is a plain set. (A clipboard manager that ignores
 /// the hint, or a native-Wayland-only setup, may still retain history.)
-///
-/// Behind the `clipboard` feature: on Linux arboard dynamically loads X11/Wayland, so a
-/// fully-static (musl) CLI-only build omits it.
-#[cfg(feature = "clipboard")]
 pub(crate) fn copy_secret_to_clipboard(text: &str) -> Result<(), arboard::Error> {
     let mut cb = arboard::Clipboard::new()?;
     #[cfg(target_os = "linux")]
@@ -38,11 +34,6 @@ pub(crate) fn copy_secret_to_clipboard(text: &str) -> Result<(), arboard::Error>
 /// a clipboard manager can keep it) and the caller schedules NO auto-clear timer.
 /// Kept separate from the secret path so the two security contracts never blur: a
 /// password is always history-excluded + auto-cleared, a URL/username never is.
-///
-/// Gated on `gui` (which implies `clipboard`), not `clipboard`, because only the egui
-/// GUI has the URL/username copy buttons. Gating on `clipboard` alone would make this
-/// dead code in a `clipboard`-without-`gui` build.
-#[cfg(feature = "gui")]
 pub(crate) fn copy_plain_to_clipboard(text: &str) -> Result<(), arboard::Error> {
     let mut cb = arboard::Clipboard::new()?;
     cb.set_text(text.to_owned())

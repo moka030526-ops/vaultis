@@ -58,19 +58,20 @@ crates/
 │
 ├── vaultis-desktop/ The desktop shell (package `vaultis`, lib name kept as `vaultis`,
 │   │                 which re-exports the core modules so `vaultis::…`/`crate::…`
-│   │                 paths resolve unchanged). Builds two binaries.
+│   │                 paths resolve unchanged). Builds the app, `vaultis-gui`.
 │   └── src/
 │       ├── gui.rs           egui/eframe GUI: app state, window, top bar, render loop.
 │       │   gui/             One module per screen or tab (auth, config, merge, the record
 │       │                    tabs, summary, zakat, documents, export) + appearance, widgets.
 │       ├── gui_help.rs      The in-app manual (content + help browser).
 │       ├── single_instance.rs  GUI single-instance guard (§6.3).
-│       ├── launch.rs        Vault-path/flag resolution shared by both binaries.
+│       ├── launch.rs        Vault-path/flag resolution for the app's command line.
 │       ├── clipboard.rs, prefs.rs, export_dir.rs
 │       │                    Clipboard copy/auto-clear rule, prefs.json, export-dir guard.
-│       ├── main.rs          Console binary `vaultis` (CLI subcommands; `vaultis [DIR]`
-│       │                    launches the GUI).
-│       └── bin/vaultis-gui.rs  Windowed binary `vaultis-gui` (no console window).
+│       └── bin/
+│           ├── vaultis-gui.rs      The app: a GUI-subsystem binary (no console window).
+│           └── vaultis-testkit.rs  Test-only crash/lock helper; built only with the
+│                                   `fault-injection` feature, so never released.
 │
 └── vaultis-ffi/     Thin UniFFI wrapper (cdylib+staticlib) consumed by the mobile app.
                       The ONLY crate that permits `unsafe` (the UniFFI scaffolding); it
@@ -94,7 +95,7 @@ shell, the mobile FFI, and the `cargo-fuzz` targets all sit on top of it and dri
 the one `OpenVault` API, so there is a single source of truth. The dependency
 direction is one-way: `crypto` knows nothing of `storage`/`vault`; `storage`
 depends on `crypto`; `vault` ties `crypto` + `storage` + `records` together; the
-UIs/CLI/FFI sit on top of `vault`. The only privileged operation (locking the key's
+desktop UI and the FFI sit on top of `vault`. The only privileged operation (locking the key's
 pages out of swap) goes through the `region` crate's safe API and is feature-gated,
 so the core's `forbid(unsafe_code)` holds with no exceptions; `unsafe` exists only
 in the generated UniFFI scaffolding inside `vaultis-ffi`.
@@ -229,8 +230,8 @@ recovery path in §3.7 can reuse them without re-deriving the key per copy):
   verify+decrypt, deserialize. Used by the normal single-file open.
 - `decode_vault_with_key(raw, key)` — the same but with the key **already
   derived**, so several candidate copies can be tried after one Argon2 run.
-- `decrypt_file` = `read_capped_vault` then `decode_vault_bytes` (the strict
-  single-file path used by the CLI read commands).
+- `decrypt_file` = `read_capped_vault` then `decode_vault_bytes` (the primary-copy
+  read that `decrypt_with_redundancy` tries first).
 
 **Saves are atomic** (`write_vault_file`): serialize → encrypt → write a uniquely
 named hidden temp with `create_new`+`0600` → `fsync` the temp → `rename` over
@@ -337,15 +338,17 @@ sub-step.
 
 - **`change_password`** calls `staged_rewrite(Some((new_key, new_salt)), …)` — the
   staged tree is encrypted under the new key, adopted on success.
-- **`compact --volume`** calls `staged_rewrite(None, …)` — same machinery, but
+- **Volume compaction** calls `staged_rewrite(None, …)` — same machinery, but
   reads and writes use the *current* key (fresh per-frame nonces); the live-only
   copy loop is exactly what reclaims dead frames. The all-deleted edge (zero staged
   partitions) materializes empty staged `volume/`+`manifest/` so the commit still
   swaps the garbage dirs out.
-- **`compact --json`** trims per-record `history` (`records::compact_history`),
+- **History compaction** trims per-record `history` (`records::compact_history`),
   either older than a UTC cutoff (`parse_ymd_utc`, a dependency-free
-  `days_from_civil` inverse) or all of it (`--history-all`); it runs in memory then
-  a single atomic `save()`, inheriting that step's crash-safety.
+  `days_from_civil` inverse) or all of it; it runs in memory then a single atomic
+  `save()`, inheriting that step's crash-safety. If that save fails, the handle is
+  poisoned to read-only, like a failed rekey commit, because the in-memory history is
+  already trimmed.
 - `commit_rekey` also clears any stale in-place redundancy copies (§3.7), since
   they are under the old key after a rekey.
 
@@ -381,30 +384,25 @@ header) and reused to AEAD-test each copy, so a wrong password is not mistaken f
 corruption and does not trigger N Argon2 runs. A writable open then `save()`s the
 recovered state, which **heals** the live tree (fresh primary + mirror + rotated
 ring). The recovery is reported to the user via `OpenVault::recovery_notice()`,
-surfaced in both UIs. The CLI read-only commands deliberately use the strict
-`decrypt_file` (no fall-back) so automation fails loudly rather than silently
-reading an older copy.
+surfaced in the desktop app and through the FFI.
 
-### 3.8 Single-writer lock, backup, plaintext round-trip, hardening
+### 3.8 Single-writer lock, backup, hardening
 
 - **Single-writer lock:** a writable open/create takes an OS advisory lock on
   `vaultis.lock` (`File::try_lock`, released automatically on process exit, so no
   stale lock); a second writable instance gets `VaultError::Locked`. Read-only
   opens skip it entirely (so any number of readers coexist — `DESIGN.md` §9.16).
-- **Backup** (`backup()`): copies the encrypted tree (`vault.pmv` + `manifest/` +
-  `volume/`) into a collision-safe timestamped subdir; nothing is decrypted; it
-  refuses a half-committed rekey and a symlinked destination. (It does not copy the
-  in-place redundancy files — a backup *is* the off-device redundancy.)
-- **Plaintext round-trip** (`export_tree`/`import_tree`, `DESIGN.md` §6.3):
-  `export_tree` decrypts the whole vault into `out/vault.json` +
-  `manifest/manifest.<N>.json` + `volume/vol.<N>/<id>` (0600/`create_new`; refuses
-  a pending rekey). `import_tree` rebuilds a fresh encrypted vault from such a
-  mirror under new passwords — treating the mirror as **untrusted** (validates the
-  version, size-caps and symlink-rejects every read via `read_capped`, and rejects
-  a blob id that isn't a safe filename via `is_safe_blob_id` so a crafted mirror
-  can't traverse out), holding the single-writer lock for the whole build (closing
-  a TOCTOU, `DESIGN.md` §13.2.4), then handing back a fully-validated handle through
-  the normal open path.
+- **Backup** (`OpenVault::backup`): copies the encrypted tree (`vault.pmv` +
+  `manifest/` + `volume/`) into a collision-safe timestamped subdir; nothing is
+  decrypted. It holds the single-writer lock for the copy (a writable session already
+  has it; a read-only session takes it for the copy alone, and gets `Locked` while a
+  writer is open), and it refuses a half-committed rekey and a symlinked destination.
+  (It does not copy the in-place redundancy files — a backup *is* the off-device
+  redundancy.)
+- **No plaintext round-trip.** `export_tree`/`import_tree` went with the command-line
+  program after 0.7.0 (`DESIGN.md` §6.3). Moving to a fresh vault is *Update from
+  another vault* into a new one; its source is treated as untrusted (`is_safe_blob_id`,
+  `is_safe_doc_path`, `DESIGN.md` §6.4).
 - **`add_document` input hygiene:** rejects a non-regular source file (`/dev/zero`,
   a FIFO) and reads with a hard ceiling (`read_file_capped`) so a special or
   growing file can't drive an OOM (`DESIGN.md` §13.2.3).
@@ -471,7 +469,7 @@ item.
 
 The GUI has a four-screen shape — **Auth** (unlock / create / change-password),
 **Browse** (a list of records for the active tab), **Edit** (a per-record form), and
-**Config** — and drives the same `OpenVault` API as the CLI and the mobile FFI, so all
+**Config** — and drives the same `OpenVault` API as the mobile FFI, so all
 data/crypto behaviour lives in the core. Read-only mode hides every write control and
 shows a read-only badge. (A ratatui terminal UI, `ui.rs` / `--tui`, existed until
 0.5.0; it was removed because the GUI covered everything it did.)
@@ -559,42 +557,28 @@ socket, and can be bypassed with `PMVAULT_ALLOW_MULTIPLE=1` (`DESIGN.md` §13.1)
 
 ---
 
-## 7. CLI (`main.rs`)
+## 7. Command line (`bin/vaultis-gui.rs`, `launch.rs`)
 
-The positional argument is the vault **directory** (default: the per-user data
-dir).
+The app takes the vault **directory** (default: the per-user data dir) and a few flags;
+everything else happens in the window.
 
 ```
-vaultis [DIR]                       graphical UI (READ-ONLY by default)
-vaultis --write [DIR]               writable (allow create/edit/delete/upload)
-vaultis decrypt [DIR]               print the decrypted vault JSON (secrets!) to stdout
-vaultis manifest [DIR] [--part N]   print the document index: one partition or all
-vaultis extract [DIR] OUT [--part N]   decrypt documents into OUT: one volume or all
-vaultis backup [DIR] DEST           copy the whole encrypted vault tree into DEST
-vaultis export-tree [DIR] OUT       decrypt the whole vault into a plaintext mirror
-vaultis import-tree SRC [DIR]       build a new encrypted vault from a plaintext mirror
-vaultis update-from OTHER [DIR]     pull records/documents that are newer in OTHER
-                                     (one-way, additive, four passwords); --dry-run
-vaultis compact [DIR] <what>        reclaim space: --volume and/or
-                                     --json (--history-before YYYY-MM-DD | --history-all);
-                                     --dry-run, --backup DEST, --no-backup
-vaultis --help | -h                 print the help (its first line names the build's version)
-vaultis --version | -V              print `vaultis <version>` and exit
+vaultis-gui [DIR]             graphical UI (READ-ONLY by default)
+vaultis-gui --write [DIR]     writable (allow create/edit/delete/upload)
+vaultis-gui --help | -h       print the usage (its first line names the build's version)
+vaultis-gui --version | -V    print `vaultis <version>` and exit
 ```
 
-The last two are answered by **both** binaries, from the single `launch::VERSION_LINE`
-constant — `vaultis-gui` prints the version (and a short usage naming this binary as the
-home of the subcommands) rather than treating the flag as a vault directory, which is what
-it used to do (`AUDIT_2026-07-29_round2.md`, L-1).
+`--help` and `--version` come from the single `launch::VERSION_LINE` constant and are
+answered before anything else, rather than the flag being taken for a vault directory,
+which is what an early `vaultis-gui` did (`AUDIT_2026-07-29_round2.md`, L-1). On Windows
+the app is a GUI-subsystem program, so they print nothing there (`DESIGN.md` §13.3).
 
-**Dispatch.** `--write` is a position-independent flag filtered out before dispatch
-(`launch::wants_write`, shared with `vaultis-gui`), and the removed `--tui` is refused
-with a pointer to the GUI and the subcommands in both binaries; `--part N`/`--part=N` (`extract_part_flag`) and the compact flags
-(`extract_compact_flags`) are likewise pulled out and **rejected on commands that
-don't accept them**. The subcommand `match` then routes to the handler; the
-catch-all arm treats any unrecognized first token as the vault directory and
-launches the GUI. A build without the `gui` feature has no interactive UI and refuses
-that launch with an explanation.
+**Dispatch** (`launch::resolve_interactive`). `--write` is a position-independent flag
+(`launch::wants_write`); the removed `--tui` is refused with a pointer to the app; every
+other token is the vault directory — including one whose name starts with `-`, which an
+earlier blanket `-` filter silently dropped in favour of the default vault — and a second
+one is a usage error rather than silently ignored.
 
 **Read-only is the default**, enforced authoritatively in `OpenVault`
 (`open_read_only` + a `read_only` guard on *every* mutator; nothing is written and
@@ -602,36 +586,31 @@ no lock is taken on a read-only open), with the UIs hiding write controls
 (`DESIGN.md` §4.4). A writable open takes the single-writer lock; a second writable
 instance fails fast with `VaultError::Locked`.
 
-**Path safety.** `extract` sanitizes each manifest path with `safe_relative_path`
-(no `..`/absolute/drive/backslash; drops Windows reserved names and trailing dots)
-so it can't escape `OUT`, writes via the hardened `write_new_bytes` (0600), and
-creates dirs 0700. `decrypt`/`manifest`/`extract`/`backup`/`export-tree` are read
-operations that refuse a half-committed rekey. The `compact` pre-backup destination
-is checked to be outside the vault dir (`dest_inside`, which normalizes paths
-lexically so a `./`-prefixed inside path is still caught — `DESIGN.md` §13.2.5).
+**Path safety.** Exports go only to a directory outside the vault folder
+(`checked_export_dir`), each document under a sanitized relative path
+(`doc_tree_relpath`: no `..`, absolute, drive or backslash components; Windows reserved
+names repaired with a `_` prefix) at a name that never overwrites (`unique_export_path`).
+The compaction pre-backup destination is checked to be outside the vault dir too
+(`dest_inside`, which normalizes paths lexically so a `./`-prefixed inside path is still
+caught — `DESIGN.md` §13.2.5).
 
-**`compact`** is the one CLI command that opens **writable** (taking the
-single-writer lock). `--dry-run` opens read-only and prints what `compact_dry_run`
-would reclaim; otherwise it backs up the encrypted tree first (to a sibling
-`<dir>-backups/` by default, an out-of-tree `--backup DEST`, or skipped with
-`--no-backup`), skips entirely when nothing is reclaimable, then runs
-`OpenVault::compact`.
-
-**Password input.** The no-echo reader uses `crossterm` raw mode on a TTY and falls
-back to reading a piped line otherwise; the terminal raw mode is always restored,
-even on error/panic.
+**The removed command-line program.** Through 0.7.0 a second, console binary, `vaultis`,
+carried subcommands: `decrypt`, `manifest`, `extract`, `backup`, `export-tree`,
+`import-tree`, `update-from` and `compact`. Backup, update-from and compaction are in the
+app (Config); the per-tab CSV export and per-document export replace `decrypt` and
+`extract`; the plaintext round trip went with it (`DESIGN.md` §6.3).
 
 ---
 
 ## 8. Build, test, coverage
 
 ```bash
-cargo build --release                         # both binaries, GUI included
+cargo build --release                         # the app
 scripts/test.sh                               # every CI test configuration, side by side (nextest)
 cargo test                                    # unit + integration + property (proptest) tests
 cargo clippy --all-targets --all-features -- -D warnings   # lints, kept clean
 cargo check --target x86_64-pc-windows-gnu    # Windows portability
-cargo test --features fault-injection         # + the crash / full-disk tests
+cargo test -p vaultis-core -p vaultis --features vaultis/fault-injection   # + crash / full-disk
 cargo +nightly fuzz build                     # build the fuzz targets
 cargo +nightly fuzz run parse_frame           # fuzz a parser (also parse_manifest/
                                               #   scan_volume/parse_header)
@@ -639,23 +618,21 @@ cargo mutants --file src/storage.rs ...       # mutation testing (see below)
 sudo tests/dmflakey_powerloss.sh              # real power-loss test (dm-flakey; root)
 ```
 
-**Test counts (current).** `cargo test --workspace` runs, by default, **192**
-`vaultis-core` library tests + **4** core integration tests + **31**
-`vaultis-ffi` tests + the desktop crate's **47** library tests and **19** binary
-(CLI) tests (plus one `#[ignore]`d ThreadSanitizer reproducer, run separately — see
-below). `cargo test --features fault-injection` adds the feature-gated fault tests
-and the **18** `tests/crash_recovery.rs` integration tests (a force-kill harness —
-see below). The whole suite is green, clippy is clean with `-D warnings` across all
-targets and features, the Windows cross-compile checks pass, the 4-target
-`cargo-fuzz` campaign runs crash-free, and `cargo audit` reports **0 advisories
-across 595 dependencies**. The dedicated hardening pass (adversarial review +
+**Test counts (2026-12-13).** `scripts/test.sh` runs every CI configuration: the
+default one ran **619** tests (one skipped: the `#[ignore]`d ThreadSanitizer reproducer,
+run separately — see below); fault-injection **628**, adding the feature-gated fault
+tests, the **25** `tests/crash_recovery.rs` integration tests (a force-kill harness —
+see below) and the cross-process lock test; the mobile feature set **408** core + **37**
+FFI; and the release build **619**. All green, clippy is clean with `-D warnings` across
+all targets and features, and `cargo audit` reports **0 vulnerabilities across 508
+dependencies**. The dedicated hardening pass (adversarial review +
 mutation testing + fuzzing + supply-chain) is written up in
 [`HARDENING.md`](HARDENING.md).
 
 **Continuous integration.** `.github/workflows/ci.yml` re-runs all of the above on
 every push to `main` and every pull request, in parallel jobs: `clippy` (`-D warnings`,
 all targets and features); `test`, one job per configuration (default, the shipped
-mobile/static-musl feature set, fault-injection, release), each under cargo-nextest,
+mobile feature set, fault-injection, release), each under cargo-nextest,
 which runs every test in its own process (`scripts/test.sh` runs the same set
 locally); the supply-chain check (`cargo audit` + `cargo deny`); a real Windows build;
 the macOS suite and app bundle; `fuzz-smoke` (`cargo fuzz build` plus a short run of
@@ -687,10 +664,10 @@ that the abort-based suite cannot replace (see `DESIGN.md` §12.5): it runs the 
 an ext4 fs over a `dm-flakey` device, performs each operation crashed at the commit
 labels, then reloads the device with `drop_writes` and unmounts so the page cache is
 flushed but **un-fsync'd writes are discarded** — a true power cut. On remount the
-vault must still open with the committed document intact (`vaultis __crashop verify`),
+vault must still open with the committed document intact (`vaultis-testkit crashop verify`),
 which is the only way to catch a missing/incorrect `fsync` (invisible to in-process
 abort tests and to mutation testing). Run it with `sudo tests/dmflakey_powerloss.sh`;
-it builds the binary with `--features fault-injection`, sets up/tears down a loop + dm
+it builds `vaultis-testkit` with `--features fault-injection`, sets up/tears down a loop + dm
 device under unique names, and prints a per-scenario PASS/FAIL summary.
 
 **Crash-safety / fault injection (`--features fault-injection`).** `fault::point`
@@ -699,12 +676,13 @@ write+rename; the rekey roll-forward sub-steps). Two layers exercise it: *in-
 process* `ENOSPC` injection asserts that a full disk at any step fails cleanly and
 leaves the prior state intact and recoverable (the failed op vanishes, a torn tail
 past `end_offset` is ignored, a half-staged rekey is discarded); and
-`tests/crash_recovery.rs` *spawns the real binary* via the hidden `__crashop`
-subcommand and `abort()`s it (no `Drop`/flush — like SIGKILL/power-loss) after the
+`tests/crash_recovery.rs` *spawns a real process* — the test-only `vaultis-testkit
+crashop` — and `abort()`s it (no `Drop`/flush — like SIGKILL/power-loss) after the
 volume append, after the manifest commit, during the vault save, and mid-rekey
-**and mid-compaction**, then reopens and asserts recovery. (`__crashop` is gated
-behind the `fault-injection` feature, so a normal `cargo test` compiles those
-integration tests to nothing and never spawns a process.)
+**and mid-compaction**, then reopens and asserts recovery. (`vaultis-testkit` is built
+only with the `fault-injection` feature, and those integration tests are gated on the
+same feature, so a normal `cargo test` compiles them to nothing and never spawns a
+process.)
 
 **Regression tests for the recent rounds.** The single-instance arbitration
 (`single_instance` unit tests: primary/secondary, per-vault independence, key
@@ -829,15 +807,23 @@ The residual accepted limitations (at-rest rollback of authentic state, the boun
 Argon2-cost open DoS, single-active-session concurrency) are documented in
 `DESIGN.md` §9.12 / §9.13 / §9.16.
 
+**After 0.7.0: one program.** The command-line program `vaultis` was removed (§7), and
+with it the core code only it used: the plaintext mirror (`export_tree`/`import_tree`),
+the whole-vault JSON dump, bulk document extraction and the free-standing `backup`.
+Compaction moved into the app first, so nothing the program did that still matters was
+lost. The crash and lock harness it hid behind `__crashop`/`__holdlock` moved to the
+test-only `vaultis-testkit`. The earlier rounds above mention `compact`, `--part` and
+`import_tree` as they were then.
+
 ---
 
 ## 11. Definition of done
 
-- `cargo build`, `cargo test` (default and `--features fault-injection`), and
+- `cargo build`, `cargo test` (default and with `vaultis/fault-injection`), and
   `cargo clippy --all-targets --all-features -D warnings` are clean on Linux; the
   Windows cross-compile check passes; the fuzz targets build and run clean.
 - All brief requirements plus the later features (estate tabs, subtypes, review
-  flags + filters, Config screen, backup, extract, swap mitigation, compaction,
+  flags + filters, Config screen, backup, document export, swap mitigation, compaction,
   themes, single-instance guard, opt-in vault redundancy) are met (`DESIGN.md` §2).
 - No `unsafe`, no network crates; secrets are zeroized and the derived key is
   memory-locked; corruption fails closed; crashes recover to the last committed

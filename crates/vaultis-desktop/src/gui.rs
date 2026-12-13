@@ -317,6 +317,8 @@ struct GuiApp {
     // path prompt). Settable even in read-only mode — it is a local-machine preference,
     // not vault content — so read-only document export (the heir use case) keeps working.
     export_dir: String,
+    /// The KDF cost the environment asks a NEW vault to be created with, read at start.
+    kdf_request: crate::KdfRequest,
     status: String,
     /// When `Some`, a hard operation failure (a failed save/export/backup/upload, …) to
     /// surface in a CONSPICUOUS top banner — not just the easily-missed weak status line.
@@ -489,6 +491,7 @@ impl GuiApp {
             doc_source: String::new(),
             link_search: String::new(),
             export_dir,
+            kdf_request: crate::KdfRequest::from_env(),
             status: String::new(),
             error: None,
             alert: None,

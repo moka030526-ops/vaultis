@@ -50,17 +50,17 @@ jobs:
             run: cargo nextest run --workspace --all-targets
           # The other configurations build the desktop crate too, which UNIFIES features
           # across the workspace and so switches `mlock` + `single-writer-lock` back on —
-          # meaning the configuration the phone and the static musl binary actually ship
-          # was never executed. Under resolver v2 a `-p` build does not unify, so these
+          # meaning the configuration the phone actually ships was never executed. Under resolver v2 a `-p` build does not unify, so these
           # two run the real thing. This gap hid a test that failed outright without the
           # lock feature.
           - id: mobile
-            name: shipped mobile / static-musl feature set
+            name: shipped mobile feature set
             run: |
               cargo nextest run -p vaultis-core --no-default-features
               cargo nextest run -p vaultis-ffi
-          # fault-injection lives on vaultis-core; the desktop crate forwards it so the
-          # `__crashop` binary + tests/crash_recovery.rs exercise the real fault points.
+          # fault-injection lives on vaultis-core; the desktop crate forwards it and builds
+          # the test-only `vaultis-testkit`, so tests/crash_recovery.rs exercises the real
+          # fault points in a real separate process.
           - id: fault
             name: fault-injection — crash / full-disk recovery
             run: cargo nextest run -p vaultis-core -p vaultis --features vaultis/fault-injection
@@ -137,15 +137,19 @@ jobs:
       # assembler missing, mingw32-clang missing - so the old job was structurally
       # incapable of catching any of them, and all four reached users instead.
       #
-      # --bins builds both the console `vaultis` and the GUI-subsystem `vaultis-gui`,
-      # so the Windows `windows_subsystem` build can't regress either.
+      # --bins builds the GUI-subsystem `vaultis-gui` (the test-only `vaultis-testkit`
+      # needs a feature the release never enables), so the Windows `windows_subsystem`
+      # build can't regress.
       - run: cargo build --release -p vaultis --bins
-      # The binaries the release ships must exist and RUN, not merely compile: a
-      # missing runtime DLL is invisible to the linker. `--help` is the only
-      # side-effect-free entry point (the CLI is hand-rolled, with no --version) and
-      # returns ExitCode::SUCCESS.
+      # The binary the release ships must exist and RUN, not merely compile: a missing
+      # runtime DLL is invisible to the linker. `--help` prints and exits 0 before any
+      # window or vault is touched. bash, not the default pwsh: PowerShell does not wait
+      # for a GUI-subsystem program it starts directly, so it would not see the exit code.
       - name: Smoke-test the built exe
-        run: ./target/release/vaultis.exe --help
+        shell: bash
+        run: |
+          ./target/release/vaultis-gui.exe --help
+          echo "vaultis-gui.exe --help exited $?"
 
   macos:
     name: macos test + bundle
@@ -175,8 +179,8 @@ jobs:
         run: |
           cargo build --release -p vaultis --bins
           cargo run --release -p vaultis --example seed_sample_vault -- target/ci-sample-vault sample1 sample2
-          packaging/macos/make-app.sh target 0.0.0-ci target/release/vaultis-gui target/release/vaultis target/ci-sample-vault
-          target/vaultis.app/Contents/MacOS/vaultis --help
+          packaging/macos/make-app.sh target 0.0.0-ci target/release/vaultis-gui target/ci-sample-vault
+          target/vaultis.app/Contents/MacOS/vaultis-gui --help
           test -f target/vaultis.app/Contents/Resources/sample-vault/vault.pmv
 
   fuzz-smoke:

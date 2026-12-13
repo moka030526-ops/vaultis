@@ -5,14 +5,12 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 
-// --- Cleartext-export destination guard (shared by the CLI and GUI) -----------
+// --- Cleartext-export destination guard ----------------------------------------
 //
 // Writing a decrypted document — or a per-tab CSV, which carries every account and
 // portal password in the clear — INTO the encrypted vault directory strands plaintext
-// next to `vault.pmv`, where the user's next backup or folder sync sweeps it up. The CLI
-// has refused that since the `extract`/`export-tree`/`compact --backup-dest` guards; the
-// GUI exports to the Config directory and so needs the same check. It lives here (not in
-// the `vaultis` binary) so the CLI and GUI share ONE definition and cannot drift.
+// next to `vault.pmv`, where the user's next backup or folder sync sweeps it up. Every
+// export, backup and compaction destination the app writes to goes through this check.
 
 /// Validate the Config-screen export directory for a session whose vault file is
 /// `vault_path`, returning the normalized directory to write into or the message the
@@ -25,9 +23,6 @@ use super::*;
 ///    `vault.pmv` means the user's next backup or folder sync of the vault carries the
 ///    plaintext with it. `dest_inside` resolves both sides through the filesystem, so a
 ///    symlinked export directory pointing back into the vault is caught too.
-///
-/// Used by the GUI's exports; the CLI's `extract`/`export-tree`/`compact --backup-dest`
-/// enforce the same thing directly.
 pub fn checked_export_dir(vault_path: &Path, configured: &str) -> Result<PathBuf, String> {
     let dir = records::unquote_path(configured);
     if dir.is_empty() {
@@ -46,9 +41,9 @@ pub fn checked_export_dir(vault_path: &Path, configured: &str) -> Result<PathBuf
     Ok(dir)
 }
 
-/// Whether `dest` is the vault directory itself or a path inside it (a backup
-/// there would be copied into the very tree being rewritten). Best-effort: uses
-/// canonical paths when both exist, else a lexical prefix check.
+/// Whether `dest` is the vault directory itself or a path inside it (a backup there
+/// would be copied into the very tree being rewritten). Both sides are resolved through
+/// the filesystem as far as they exist; only a not-yet-created tail is compared as text.
 pub fn dest_inside(vault_dir: &Path, dest: &Path) -> bool {
     // Both sides are resolved AS FAR AS THE FILESYSTEM ALLOWS (see `resolve_existing`),
     // never by text alone.
@@ -58,10 +53,9 @@ pub fn dest_inside(vault_dir: &Path, dest: &Path) -> bool {
     // backup directory — so the lexical path was the normal one, and it folds `..` and
     // absolutizes without ever touching the filesystem. A destination reached through a
     // SYMLINKED PARENT therefore compared as "outside" while physically resolving inside
-    // the vault directory, and `extract`/`export-tree` would write a full cleartext
-    // mirror (vault.json holds every password) right next to vault.pmv — exactly what
-    // this guard exists to prevent, since the user's next backup of the vault folder
-    // sweeps the plaintext up with it.
+    // the vault directory, and an export would land plaintext right next to vault.pmv —
+    // exactly what this guard exists to prevent, since the user's next backup of the
+    // vault folder sweeps the plaintext up with it.
     let v = resolve_existing(vault_dir);
     let d = resolve_existing(dest);
     d == v || d.starts_with(&v)

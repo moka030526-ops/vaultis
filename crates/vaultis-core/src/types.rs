@@ -121,7 +121,7 @@ impl TypeLists {
     }
 
     // --- Learning the types records use (sync at open, merge) -----------------
-    // A record's type can be UNTRUSTED (it arrived by merge or import-tree), so it passes
+    // A record's type can be UNTRUSTED (it arrived by a merge), so it passes
     // through `display_safe` BEFORE it enters a list: a bidi/zero-width-spoofed type is
     // never stored raw. Idempotent, and a no-op for normal names.
 

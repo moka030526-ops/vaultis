@@ -48,7 +48,7 @@ pub(crate) fn rand_suffix() -> Result<String, CryptoError> {
 }
 
 /// Best-effort owner-only (0700) permissions on a directory; errors are ignored.
-/// `pub` (re-exported as `vault::harden_dir`) for the CLI and the GUI.
+/// `pub` (re-exported as `vault::harden_dir`) for the desktop app.
 #[cfg(unix)]
 pub fn harden_dir(dir: &Path) {
     use std::os::unix::fs::PermissionsExt;

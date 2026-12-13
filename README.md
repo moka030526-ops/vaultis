@@ -49,12 +49,10 @@ On Linux, see **Part 2** (or ask whoever set it up for you).
 ## Starting the program
 
 - **Windows:** double-click **`vaultis-gui.exe`**. A window opens, with no
-  command/console window alongside it. (There is also a `vaultis.exe` — that one is
-  the command-line version and *does* show a console; it's only for the advanced
-  commands further down. For everyday use, always launch `vaultis-gui.exe`.)
+  command/console window alongside it.
 - **Mac:** open **vaultis** from Launchpad, Spotlight or the Applications folder.
-- **Linux:** double-click the **`vaultis-gui`** program (or `vaultis`), or open
-  it the way the person who set it up showed you.
+- **Linux:** double-click the **`vaultis-gui`** program, or open it the way the
+  person who set it up showed you.
 
 When it opens it is in **View-only mode** (a 🔒 READ-ONLY badge shows at the
 bottom). You can look at everything but not change anything. This is a safety
@@ -78,8 +76,6 @@ Otherwise, make an "Edit" shortcut once:
 
 **On Windows:**
 1. Right-click **`vaultis-gui.exe`** → **Show more options** → **Create shortcut**.
-   (Use `vaultis-gui.exe`, not `vaultis.exe`, so edit mode also opens with no
-   console window.)
 2. Right-click the new shortcut → **Properties**.
 3. In the **Target** box, go to the very end, add a space, then type `--write`.
    It should end with `...\vaultis-gui.exe --write`.
@@ -362,9 +358,6 @@ Notes:
   it back (a record that depends on a document you deleted is simply skipped, and the
   preview says so).
 - It's wise to **back up first** (the update overwrites the matching records here).
-- From the command line: `vaultis update-from OTHER [DIR]` (add `--dry-run` to preview
-  only). It asks for four passwords in order: **this** vault's two, then the **other**
-  vault's two.
 
 ## Changing your master passwords
 
@@ -554,8 +547,6 @@ Differences from Windows:
 
 - **No View/Edit shortcuts.** A Mac app opens one way, so the choice is the **Open for
   editing** tick box on the lock screen instead, off by default.
-- **The command-line tools** are inside the app:
-  `/Applications/vaultis.app/Contents/MacOS/vaultis`.
 - **The sample vault** ships inside the app, which is read-only, so the first time
   you use it the app copies it to
   `~/Library/Application Support/dev.vaultis.vaultis/sample-vault` and opens that copy.
@@ -598,7 +589,6 @@ don't have it, then build:
 ```bash
 cargo build --release
 ./target/release/vaultis-gui         # graphical window
-./target/release/vaultis decrypt …   # command-line tools (see "advanced" below)
 ```
 
 #### Build **and** get a demo vault to click around in
@@ -631,38 +621,13 @@ leaves an existing sample vault untouched (so edits you made while exploring sur
 `--fresh` rebuilds it, `--sample-dir DIR` puts it somewhere else, and `--no-sample`
 skips it entirely.
 
-The build produces **two programs**: `vaultis-gui` (the graphical app) and
-`vaultis` (the command-line version). On Linux/Mac they behave the same
-way; the split matters on Windows (next), where the GUI build avoids popping a
-console window.
+The build produces one program, **`vaultis-gui`**, the graphical app.
 
-These default Linux builds are **not** fully standalone files: the graphical app
-loads your desktop's OpenGL/X11/Wayland libraries at runtime. You can still hand
-someone just the binary and it runs **on a normal desktop of the same OS + CPU**
-(it borrows the system's own libraries — you don't ship any). For a build you can
-drop on *any* Linux box with nothing installed, see the next section.
-
-#### A single, fully self-contained Linux file (static, command-line only)
-
-The command-line program can be built as **one statically-linked file with zero
-external dependencies** — no shared libraries, no glibc, nothing to install — using
-the musl target with the GUI/clipboard features turned off:
-
-```bash
-rustup target add x86_64-unknown-linux-musl                 # one-time
-cargo build --release -p vaultis --bin vaultis \
-  --no-default-features --target x86_64-unknown-linux-musl
-# -> target/x86_64-unknown-linux-musl/release/vaultis  (~2 MB, fully static)
-
-ldd target/x86_64-unknown-linux-musl/release/vaultis       # => "statically linked"
-```
-
-Copy that one file to any x86-64 Linux machine and run the CLI subcommands
-(`vaultis decrypt`, `vaultis backup`, …) — it needs no libraries at all. The trade-off
-of this minimal build: it has **no interactive interface** — no graphical window and
-no OS-clipboard copy — only the subcommands. The graphical app cannot be made fully
-static: it fundamentally needs the host's graphics
-drivers, which can't be bundled into a portable file.
+It is **not** a fully standalone file: it loads your desktop's OpenGL/X11/Wayland
+libraries at runtime. You can still hand someone just the binary and it runs **on a
+normal desktop of the same OS + CPU** (it borrows the system's own libraries — you
+don't ship any). It cannot be made fully static: it needs the host's graphics drivers,
+which can't be bundled into a portable file.
 
 If the build complains about missing system libraries, install the dev headers:
 
@@ -675,7 +640,6 @@ sudo apt install libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0
 ```powershell
 cargo build --release
 .\target\release\vaultis-gui.exe        # the graphical app — no console window
-.\target\release\vaultis.exe --help     # the command-line version
 ```
 
 > Building here needs a **linker**, which on Windows means Visual Studio or "Build
@@ -686,24 +650,14 @@ cargo build --release
 > hundreds of crates into the build. If you only want to *run* vaultis, use
 > `get_vaultis.bat` instead.
 
-The build produces **two `.exe` files**:
+The build produces **`vaultis-gui.exe`**, the graphical app, built as a Windows
+*GUI-subsystem* program so launching it opens **only** the window, with no
+command/console window beside it. Hand it to a non-technical user along with the
+"Edit shortcut" steps in Part 1.
 
-- **`vaultis-gui.exe`** — the graphical app, built as a Windows *GUI-subsystem*
-  program so launching it opens **only** the window, with no command/console window
-  beside it. **This is the one to hand to a non-technical user** (along with the
-  "Edit shortcut" steps in Part 1).
-- **`vaultis.exe`** — the *console* version, for the advanced command-line tools
-  (`decrypt`, `extract`, `compact`, …), which need a console to show their output.
-
-Each is a **single self-contained file** (the C runtime is linked statically via
-`.cargo/config.toml`). Copy them to any **Windows 10 or 11 (x64)** machine and they
-run with nothing to install.
-
-> Why two files? A Windows executable is fixed at build time as either a console or
-> a GUI program; one file can't be both. So, exactly like Python ships `python.exe`
-> (console) and `pythonw.exe` (windowed), vaultis ships a console and a windowed
-> build. (The crate forbids `unsafe` code, which rules out the alternative of one
-> executable that attaches/detaches a console at runtime.)
+It is a **single self-contained file** (the C runtime is linked statically via
+`.cargo/config.toml`). Copy it to any **Windows 10 or 11 (x64)** machine and it runs
+with nothing to install.
 
 #### Build **and** get a demo vault to click around in (Windows)
 
@@ -737,93 +691,73 @@ sudo apt install mingw-w64                    # one-time: the cross-linker + dll
 RUSTFLAGS="-C target-feature=+crt-static" \
   cargo build --release --target x86_64-pc-windows-gnu
 # -> target/x86_64-pc-windows-gnu/release/vaultis-gui.exe  (graphical, no console)
-# -> target/x86_64-pc-windows-gnu/release/vaultis.exe      (command-line)
 ```
 
 (Building **on Windows** with the default MSVC toolchain is simpler and already
 produces single self-contained `.exe`s — `crt-static` is preset in `.cargo/config.toml`.
 Use the GNU cross-build only when you must produce a Windows `.exe` from Linux.)
 
-## Command-line options (advanced)
+## Command-line options
 
-These are commands of the **console** `vaultis` build. For the graphical app, use
-**`vaultis-gui`** instead (same as `vaultis [DIR]`, but with no console window on
-Windows); the subcommands below need the console build.
+The app takes a few options, for shortcuts and scripts. Everything else is done
+inside the window.
 
 `DIR` is the vault **directory** — the folder holding `vault.pmv`, `manifest/`, and
-`volume/` — not a file. Omit it to use the per-user default vault. `vaultis --help` is
-the authoritative list; this is the summary.
+`volume/` — not a file. Omit it to use the per-user default vault.
 
 ```text
-vaultis [DIR]                Launch the graphical UI (READ-ONLY; or use vaultis-gui)
-vaultis --write [DIR]        Launch in edit mode (create / edit / delete / upload)
-vaultis decrypt [DIR]        Decrypt the vault and print its JSON to stdout
-vaultis manifest [DIR]       Decrypt and print the document index (add --part N for one)
-vaultis extract [DIR] OUT    Decrypt all stored documents into OUT
-vaultis backup [DIR] DEST    Copy the whole encrypted vault tree into DEST (timestamped)
-vaultis export-tree [DIR] OUT  Decrypt the WHOLE vault into OUT as a plaintext mirror
-vaultis import-tree SRC [DIR]  Build a NEW encrypted vault from such a mirror
-vaultis update-from OTHER [DIR]  Pull newer records in from another vault (additive)
-vaultis compact [DIR] ...    Reclaim space: re-pack documents and/or trim history
-vaultis --help               Show help (its first line names this build's version)
-vaultis --version            Print the version of this build and exit
+vaultis-gui [DIR]            Open the app (READ-ONLY)
+vaultis-gui --write [DIR]    Open it in edit mode (create / edit / delete / upload)
+vaultis-gui --version        Print the version of this build and exit
+vaultis-gui --help           Show this list
 ```
+
+On Windows, `--version` and `--help` print nothing: a GUI-subsystem program has no
+console to print to. The app shows its version beside **Help**.
 
 - **Read-only by default.** The UI opens read-only; pass **`--write`** to enable
   creating, editing, deleting, uploading documents, and changing the master
   passwords. A read-only session writes **nothing** to disk. The window shows a
   `🔒 READ-ONLY` badge and hides write controls when not in edit mode.
-- Pass a path to use a specific vault: `vaultis ./work-vault` (the folder, not the
+- Pass a path to use a specific vault: `vaultis-gui ./work-vault` (the folder, not the
   `vault.pmv` inside it).
 - **Where the start page opens.** The **Vault root** box is seeded from the `[DIR]`
   argument if you passed one, else from the last root you successfully opened a vault
   from, else it opens **empty**. The **working directory is not used** — `cd /my/vaults
-  && vaultis` no longer changes the start page; pass the folder explicitly
-  (`vaultis /my/vaults/some-vault`) if you want a specific one. The vault *name* inside
-  the root is never pre-selected: you always pick it.
+  && vaultis-gui` does not change the start page; pass the folder explicitly
+  (`vaultis-gui /my/vaults/some-vault`) if you want a specific one. The vault *name*
+  inside the root is never pre-selected: you always pick it.
 - **The documents live inside the vault folder**, in `volume/` (with their encrypted
-  index in `manifest/`), and their location is not configurable. An earlier version had
-  a `--vol PATH` flag that relocated a single `<VAULT>.vol` archive elsewhere; the
-  format-v4 redesign replaced that archive with the partitioned `volume/`, and the flag
-  was removed with it. Move or back up the **whole folder** — the three parts only mean
-  anything together.
+  index in `manifest/`), and their location is not configurable. Move or back up the
+  **whole folder** — the three parts only mean anything together.
 
-### Decrypting / extracting at the command line
+### Getting your data out
 
-`decrypt` prints the whole vault as JSON (all secrets in plaintext — handle with
-care); `extract` writes decrypted copies of all stored documents into a folder.
-Both prompt for the two passwords and never modify the vault.
-
-```bash
-vaultis decrypt ./myvault > backup.json          # interactive prompts
-printf 'pw1\npw2\n' | vaultis decrypt ./myvault  # scripted (passwords via stdin)
-vaultis extract ./myvault ./out                  # documents -> ./out/...
-```
+Your data is not locked into vaultis's format. The **Export** button on each tab writes
+every record on it to a CSV file any spreadsheet opens, and each attached document can
+be saved out as the ordinary file it was, into the export directory set in **Config**.
+Both are **unencrypted** — a CSV holds every password on its tab in plain text — so the
+app refuses an export directory inside the vault folder, where your next backup would
+sweep the plaintext up. Keep the files as safely as the passwords, and delete them when
+done.
 
 ### Compacting (reclaim space)
 
 Editing and deleting leave behind dead data in the document store, and every entry
-keeps a growing edit-history log. `compact` reclaims either or both. It opens in
-**edit mode** and is **irreversible**, so by default it makes a dated backup of the
-encrypted vault **before** it starts. It is crash-safe (a power loss leaves either
-the old or the compacted vault, never a mix).
+keeps a growing edit-history log, including every earlier value of every password.
+**Config → Compact the vault** (edit mode) reclaims either or both:
 
-```bash
-vaultis compact ./myvault --volume                       # drop dead document data
-vaultis compact ./myvault --json --history-all           # remove all edit history
-vaultis compact ./myvault --json --history-before 2025-01-01  # keep history on/after that date
-vaultis compact ./myvault --volume --json --history-all  # both at once
-vaultis compact ./myvault --volume --dry-run             # just report what it would free
-```
-
-- **`--volume`** re-packs the document store, removing the dead blocks left by edits
-  and deletes (documents may end up in fewer partitions; this is invisible to your
-  entries). **`--json`** trims each entry's edit-history: `--history-all` removes it
-  all, or `--history-before YYYY-MM-DD` keeps entries on/after that UTC date. The
-  vault-wide audit log is always kept, and a `compacted` event is recorded in it.
-- **`--dry-run`** reports what would be reclaimed without changing anything.
-  **`--backup DEST`** chooses where the pre-compaction backup goes (must be outside
-  the vault folder); **`--no-backup`** skips it. Prompts for the two passwords.
+- **Remove leftover document blocks** re-packs the document store, dropping the dead
+  blocks left by edits and deletes. A leftover block still holds the old document,
+  encrypted: anyone with both passwords and a copy of the files could recover it.
+- **Trim edit history** removes it all, or everything before a `YYYY-MM-DD` date (UTC).
+  The vault-wide audit log is always kept, and a `compacted` event is recorded in it.
+- **Preview** reports what would be reclaimed without changing anything.
+- **Compact now…** asks for confirmation, then compacts. It is **irreversible**, so by
+  default it first backs the encrypted vault up to the **Backup** destination (which
+  must be outside the vault folder); untick *Back up first* to skip that. It is
+  crash-safe: a power loss leaves either the old or the compacted vault, never a mix.
+  It refuses while a form has unsaved edits.
 
 ## How it works & security
 
@@ -869,8 +803,7 @@ storage logic is reimplemented. The repo is a Cargo workspace:
 
 - `crates/vaultis-core` — the headless, audited vault (crypto + storage + records
   + `OpenVault`), reused by every front-end; `#![forbid(unsafe_code)]`.
-- `crates/vaultis-desktop` — the desktop CLI/GUI binaries (`vaultis`,
-  `vaultis-gui`) — unchanged behaviour.
+- `crates/vaultis-desktop` — the desktop app, `vaultis-gui`.
 - `crates/vaultis-ffi` — a thin [UniFFI](https://mozilla.github.io/uniffi-rs/)
   wrapper the mobile apps call through ([Gobley](https://gobley.dev) generates the
   Kotlin bindings).
@@ -898,7 +831,7 @@ trade-off as it actually stands today.
 ```bash
 scripts/test.sh                         # every CI test configuration, side by side (needs cargo-nextest)
 cargo test                              # unit + integration + property tests
-cargo test --features fault-injection   # + crash / full-disk recovery tests
+cargo test -p vaultis-core -p vaultis --features vaultis/fault-injection   # + crash / full-disk recovery
 cargo clippy --all-targets --all-features -- -D warnings   # lints
 cargo audit                             # dependency vulnerability scan
 cargo +nightly fuzz run parse_frame     # fuzz a parser (parse_header/_manifest/scan_volume)

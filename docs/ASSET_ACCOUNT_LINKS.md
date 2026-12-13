@@ -129,10 +129,10 @@ reconciliation. Consequences, accepted deliberately:
   `"; "`. A dangling id is exported as the **raw id** — visible, not dropped
   (deliberately different from doc columns, whose unresolved ids are
   meaningless outside the volume and export as empty).
-- **JSON** (`decrypt`/`export-tree`/`import-tree`): serde-driven, automatic.
-  One asymmetry to know about: a tree exported by **this** build and imported
-  by an **older** build silently drops the field (old serde ignores unknown
-  keys). Same-or-newer builds round-trip it.
+- **JSON** (the vault file, and a merge source): serde-driven, automatic.
+  One asymmetry to know about: an **older** build that reads it — opening and
+  saving the vault, or pulling it in with *Update from another vault* — silently
+  drops the field (old serde ignores unknown keys). Same-or-newer builds keep it.
 
 ### 4.5 Backward compatibility
 

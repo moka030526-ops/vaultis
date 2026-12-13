@@ -54,12 +54,11 @@ pub(super) fn lock_for_read_only_copy(dir: &Path) -> Result<Option<WriteLock>, V
 
 impl OpenVault {
     /// Snapshot this OPEN vault's on-disk tree into `dest_dir` (the last-saved state;
-    /// encrypted files copied as-is). Use this from an open session instead of the
-    /// free [`backup`] function: a writable session already holds the single-writer
-    /// lock, and re-acquiring it (as the free function does) would self-deadlock —
-    /// flock binds to the open file description, so a second in-process acquire returns
-    /// `Locked`. A read-only session holds no lock, so this acquires one for the
-    /// duration of the snapshot (to exclude a concurrent writer in another process).
+    /// encrypted files copied as-is). A writable session already holds the single-writer
+    /// lock and reuses it: re-acquiring would self-deadlock, because flock binds to the
+    /// open file description, so a second in-process acquire returns `Locked`. A read-only
+    /// session holds no lock, so this acquires one for the duration of the snapshot (to
+    /// exclude a concurrent writer).
     pub fn backup(&self, dest_dir: &Path) -> Result<PathBuf, VaultError> {
         if !self.path.exists() {
             return Err(VaultError::NotFound(self.path.clone()));
@@ -77,31 +76,14 @@ impl OpenVault {
     }
 }
 
-/// Copy the whole vault directory (`vault.pmv` + `manifest/` + `volume/`) into a
-/// fresh timestamped subdirectory of `dest_dir`, as a consistent set. Copies the
-/// encrypted files as-is — nothing is decrypted. Returns the backup vault path.
-pub fn backup(vault_path: &Path, dest_dir: &Path) -> Result<PathBuf, VaultError> {
-    if !vault_path.exists() {
-        return Err(VaultError::NotFound(vault_path.to_path_buf()));
-    }
-    let src_dir = parent_dir(vault_path);
-    // CLI/standalone path: no open session holds the lock, so acquire it for the WHOLE
-    // snapshot. An ALREADY-OPEN session must instead use `OpenVault::backup` — calling
-    // this free function from a session that already holds the lock self-deadlocks,
-    // because flock binds to the open file description and a second in-process
-    // acquire returns `WouldBlock` → `Locked`. Holding the lock makes the multi-file
-    // copy atomic vs. a concurrent rekey (which would otherwise pair an old-key
-    // vault.pmv with a new-key store). On the mobile build (no single-writer-lock
-    // feature) this is a no-op — that build serializes all access behind one mutex.
-    let _lock = lock_for_read_only_copy(&src_dir)?;
-    backup_snapshot(vault_path, &src_dir, dest_dir)
-}
-
 /// The lock-free body of a backup snapshot: copy `vault.pmv` + `manifest/` +
 /// `volume/` into a fresh timestamped dir under `dest_dir` as a consistent set
 /// (encrypted files as-is, nothing decrypted). The CALLER must already hold the
-/// single-writer lock for `src_dir` — the free `backup` acquires it; an open
-/// session's `OpenVault::backup` reuses (or, when read-only, acquires) its own.
+/// single-writer lock for `src_dir`: `OpenVault::backup` reuses a writable session's,
+/// or acquires one for a read-only session. Holding it makes the multi-file copy atomic
+/// against a concurrent rekey (which would otherwise pair an old-key vault.pmv with a
+/// new-key store). On the mobile build (no single-writer-lock feature) the lock is a
+/// no-op; that build serializes all access behind one mutex.
 pub(super) fn backup_snapshot(vault_path: &Path, src_dir: &Path, dest_dir: &Path) -> Result<PathBuf, VaultError> {
     // Don't snapshot a tree mid-rekey: the volume/manifest may be the new key while
     // vault.pmv is still the old one, yielding an unopenable backup. With the lock

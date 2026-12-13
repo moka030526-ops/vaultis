@@ -19,7 +19,6 @@
 use super::*;
 // Helpers private to one submodule, exercised directly here.
 use super::documents::read_file_capped;
-use super::tree::{highest_mirror_manifest, read_bounded};
 
 /// Backing up a vault you can only READ must work.
 ///
@@ -36,8 +35,8 @@ use super::tree::{highest_mirror_manifest, read_bounded};
 // feature, and without it `WriteLock::acquire` is an unconditional `Ok`, so there is
 // no lock-creation failure for this test to be about. Omitting the feature gate broke
 // `cargo test -p vaultis-core --no-default-features` — the configuration the mobile
-// and static-musl builds actually use, and the one CI never exercises because every
-// CI invocation is `--workspace`, which unifies features and switches the lock back on.
+// build actually uses, and one a `--workspace` run never exercises, because it unifies
+// features and switches the lock back on.
 #[cfg(all(unix, feature = "single-writer-lock"))]
 #[test]
 fn backup_works_when_the_source_directory_is_not_writable() {
@@ -56,7 +55,7 @@ fn backup_works_when_the_source_directory_is_not_writable() {
     let orig = std::fs::metadata(&src_dir).unwrap().permissions();
     std::fs::set_permissions(&src_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
 
-    let result = backup(&path, &dest);
+    let result = OpenVault::open_read_only(path.clone(), b"p1", b"p2").and_then(|v| v.backup(&dest));
 
     // Restore permissions before asserting, so a failing assert cannot leave an
     // undeletable directory behind.
@@ -85,8 +84,8 @@ fn backup_works_when_the_source_directory_is_not_writable() {
 /// new-key volume/manifest). Only the first may proceed unlocked.
 // Same gate, and for the same reason, as the sibling test above: `LOCK_FILE` only
 // exists with `single-writer-lock`, so `#[cfg(unix)]` alone fails to compile under
-// `cargo test -p vaultis-core --no-default-features` — the feature set the mobile and
-// static-musl builds actually ship.
+// `cargo test -p vaultis-core --no-default-features` — the feature set the mobile
+// build actually ships.
 #[cfg(all(unix, feature = "single-writer-lock"))]
 #[test]
 fn backup_does_not_skip_the_lock_when_the_lock_file_merely_cannot_be_opened() {
@@ -96,6 +95,9 @@ fn backup_does_not_skip_the_lock_when_the_lock_file_merely_cannot_be_opened() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let v = OpenVault::create(path.clone(), b"p1", b"p2", fast()).unwrap();
     drop(v); // release the lock, leaving the lock FILE behind
+    // Open the session first, so the only thing the unreadable lock file can stop is
+    // the snapshot's lock (a read-only open takes no lock).
+    let session = OpenVault::open_read_only(path.clone(), b"p1", b"p2").unwrap();
     let src_dir = path.parent().unwrap().to_path_buf();
     let dest = tmp_path("lockperm_dest").parent().unwrap().to_path_buf();
     let lock = src_dir.join(LOCK_FILE);
@@ -115,13 +117,14 @@ fn backup_does_not_skip_the_lock_when_the_lock_file_merely_cannot_be_opened() {
         return;
     }
 
-    let result = backup(&path, &dest);
+    let result = session.backup(&dest);
 
     std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert!(
-        result.is_err(),
-        "an unopenable EXISTING lock file must not be read as 'nobody can be writing here'"
+        matches!(&result, Err(VaultError::Io(e)) if e.kind() == std::io::ErrorKind::PermissionDenied),
+        "an unopenable EXISTING lock file must not be read as 'nobody can be writing here': {result:?}"
     );
+    assert!(fs::read_dir(&dest).map_or(true, |mut d| d.next().is_none()), "nothing was copied");
 
     let _ = std::fs::remove_dir_all(&src_dir);
     let _ = std::fs::remove_dir_all(&dest);
@@ -503,13 +506,9 @@ fn serialize_secret_json_matches_serde_and_never_reallocates() {
     acc.password = "s3cret-with-some-length-to-force-growth".into();
     records::upsert(&mut vault.accounts, acc);
 
-    let compact = serialize_secret_json(&vault, false).unwrap();
-    assert_eq!(&compact[..], serde_json::to_vec(&vault).unwrap().as_slice(), "compact matches serde");
-    assert_eq!(compact.capacity(), compact.len(), "exact capacity => no realloc strand");
-
-    let pretty = serialize_secret_json(&vault, true).unwrap();
-    assert_eq!(&pretty[..], serde_json::to_vec_pretty(&vault).unwrap().as_slice(), "pretty matches serde");
-    assert_eq!(pretty.capacity(), pretty.len(), "exact capacity => no realloc strand");
+    let json = serialize_secret_json(&vault).unwrap();
+    assert_eq!(&json[..], serde_json::to_vec(&vault).unwrap().as_slice(), "matches serde");
+    assert_eq!(json.capacity(), json.len(), "exact capacity => no realloc strand");
 }
 
 #[test]
@@ -1247,13 +1246,6 @@ fn generation_recovery_with_unreadable_mirror_reports_loss_not_mirror() {
     cleanup(&path);
 }
 
-/// A fresh directory for an import-mirror source.
-fn tmp_src(tag: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("pmsrc-mirror-{tag}-{}", nanos()));
-    fs::create_dir_all(&d).unwrap();
-    d
-}
-
 #[test]
 fn add_and_read_a_moderately_large_document() {
     // A ~256 KiB document must round-trip — well under MAX_DOC_SIZE (64 MiB) but
@@ -1267,20 +1259,6 @@ fn add_and_read_a_moderately_large_document() {
     assert_eq!(&*v.read_document(&id).unwrap(), &body[..], "large doc round-trips intact");
     let _ = fs::remove_file(&src);
     cleanup(&path);
-}
-
-#[test]
-fn import_tree_rejects_unsafe_vault_id() {
-    let src = tmp_src("badid");
-    let mut vault = Vault::default();
-    vault.version = FORMAT_VERSION;
-    vault.id = "../../etc/passwd".into(); // not a safe ASCII-alnum token
-    fs::write(src.join("vault.json"), serde_json::to_vec(&vault).unwrap()).unwrap();
-    let dest = tmp_path("impbadid");
-    let res = OpenVault::import_tree(&src, &dest, b"a", b"b", fast());
-    assert!(res.is_err(), "an unsafe vault id in the untrusted mirror is rejected");
-    let _ = fs::remove_dir_all(&src);
-    let _ = fs::remove_dir_all(parent_dir(&dest));
 }
 
 #[test]
@@ -1325,23 +1303,6 @@ fn create_rejects_kdf_params_the_reader_would_refuse() {
     assert!(matches!(res, Err(VaultError::BadParams)), "create must reject out-of-range params");
     assert!(!path.exists(), "no vault file is written when params are rejected");
     let _ = fs::remove_dir_all(parent_dir(&path));
-}
-
-#[test]
-fn import_tree_clamps_absurd_volume_size() {
-    let src = tmp_src("bigvol");
-    let mut vault = Vault::default();
-    vault.version = FORMAT_VERSION;
-    vault.id = "abc123def456".into(); // valid token
-    vault.settings.volume_max_size = u64::MAX; // absurd, untrusted
-    fs::write(src.join("vault.json"), serde_json::to_vec(&vault).unwrap()).unwrap();
-    let dest = tmp_path("impbigvol");
-    let v = OpenVault::import_tree(&src, &dest, b"c", b"d", fast()).unwrap();
-    assert!(v.volume_max_size() <= MAX_VOLUME_MAX_SIZE, "absurd volume_max_size clamped on import");
-    assert!(v.volume_max_size() >= MIN_VOLUME_MAX_SIZE);
-    drop(v);
-    let _ = fs::remove_dir_all(&src);
-    cleanup(&dest);
 }
 
 #[test]
@@ -1676,23 +1637,20 @@ fn every_single_byte_flip_of_a_valid_vault_is_rejected_without_panic() {
 }
 
 #[test]
-fn export_documents_spans_all_partitions() {
-    let path = tmp_path("exportall");
-    let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
-    // Tiny volume cap so the two docs land in different partitions.
-    v.vault.settings.volume_max_size = 1024;
-    v.save().unwrap();
-    drop(v); // release the single-writer lock before reopening
-    let mut v = OpenVault::open(path.clone(), b"a", b"b").unwrap();
-    let src = write_src("big", &vec![3u8; 600]);
-    v.add_document("/a", "a.bin", &src).unwrap();
-    v.add_document("/b", "b.bin", &src).unwrap();
-    drop(v);
-
-    let docs = OpenVault::export_documents(&path, b"a", b"b", None).unwrap();
-    assert_eq!(docs.len(), 2, "extract spans every partition");
+fn documents_in_every_partition_read_back_without_touching_the_vault() {
+    // A read-only session reads documents from every partition, and reading changes
+    // nothing on disk: no generation bump, no rewrite.
+    let (path, docs) = seed_multi_partition("allparts", b"a", b"b");
+    let before = fs::read(&path).unwrap();
+    {
+        let v = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
+        assert!(v.storage.partition_count() >= 2, "the tiny cap spread the documents over partitions");
+        for (id, body) in &docs {
+            assert_eq!(v.read_document(id).unwrap().as_slice(), body.as_slice());
+        }
+    }
+    assert_eq!(before, fs::read(&path).unwrap(), "the vault file is byte-identical after reading");
     cleanup(&path);
-    fs::remove_file(&src).ok();
 }
 
 #[test]
@@ -1769,7 +1727,7 @@ fn backup_copies_consistent_tree() {
     drop(v);
 
     let dest = std::env::temp_dir().join(format!("pmbkp-{}", nanos()));
-    let backup_vault = backup(&path, &dest).unwrap();
+    let backup_vault = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap().backup(&dest).unwrap();
     assert!(backup_vault.exists());
 
     let reopened = OpenVault::open(backup_vault.clone(), b"a", b"b").unwrap();
@@ -1956,29 +1914,6 @@ fn a_failed_save_does_not_move_last_updated_at() {
     cleanup(&path);
 }
 
-/// A mirror's `vault.json` is unauthenticated plaintext: import must stamp its own time
-/// rather than encrypt, and so authenticate, whatever the mirror claims.
-#[test]
-fn import_tree_does_not_adopt_the_mirrors_last_updated_at() {
-    let path = tmp_path("imp-lastupd-src");
-    drop(OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap());
-    let mirror = std::env::temp_dir().join(format!("pmlumirror-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    let json_path = mirror.join("vault.json");
-    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&json_path).unwrap()).unwrap();
-    json["last_updated_at"] = serde_json::json!(253_402_300_799_i64); // forged: 9999-12-31
-    fs::write(&json_path, serde_json::to_vec(&json).unwrap()).unwrap();
-    let start = records::unix_now();
-    let dest_dir = std::env::temp_dir().join(format!("pmluimp-{}", nanos()));
-    let imported = OpenVault::import_tree(&mirror, &dest_dir.join(VAULT_FILE), b"n1", b"n2", fast()).unwrap();
-    let t = imported.vault.last_updated_at;
-    assert!(t >= start && t <= records::unix_now(), "import's own time, not the mirror's: {t}");
-    drop(imported);
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(&dest_dir).ok();
-    cleanup(&path);
-}
-
 #[test]
 fn generation_increments_and_is_surfaced() {
     let path = tmp_path("gen");
@@ -2073,431 +2008,6 @@ fn no_op_lock_allows_a_second_writable_open() {
 }
 
 #[test]
-fn export_filters_by_partition() {
-    // seed_multi_partition lands one document in each of three partitions.
-    let (path, docs) = seed_multi_partition("partfilter", b"a", b"b");
-    assert_eq!(docs.len(), 3);
-    // All manifests vs a single partition's manifest.
-    let all = OpenVault::export_manifests(&path, b"a", b"b", None).unwrap();
-    assert_eq!(all.len(), 3, "every partition's entries");
-    for p in 0..3u32 {
-        let one = OpenVault::export_manifests(&path, b"a", b"b", Some(p)).unwrap();
-        assert_eq!(one.len(), 1, "partition {p} holds exactly one doc");
-    }
-    // Documents filtered by partition decrypt only that one volume.
-    let d1 = OpenVault::export_documents(&path, b"a", b"b", Some(1)).unwrap();
-    assert_eq!(d1.len(), 1);
-    // Out-of-range partitions are rejected for both facilities.
-    assert!(matches!(
-        OpenVault::export_manifests(&path, b"a", b"b", Some(9)),
-        Err(VaultError::NoSuchPartition(9))
-    ));
-    assert!(matches!(
-        OpenVault::export_documents(&path, b"a", b"b", Some(9)),
-        Err(VaultError::NoSuchPartition(9))
-    ));
-    cleanup(&path);
-}
-
-#[test]
-fn read_facilities_do_not_mutate_the_vault() {
-    // decrypt/manifest/extract are read-only: they must not bump the
-    // generation or otherwise change the on-disk vault.
-    let (path, _docs) = seed_multi_partition("nomutate", b"a", b"b");
-    let before = fs::read(&path).unwrap();
-    let gen_before = OpenVault::export(&path, b"a", b"b").unwrap().generation;
-    let _ = OpenVault::export(&path, b"a", b"b").unwrap();
-    let _ = OpenVault::export_manifests(&path, b"a", b"b", None).unwrap();
-    let _ = OpenVault::export_documents(&path, b"a", b"b", None).unwrap();
-    let after = fs::read(&path).unwrap();
-    assert_eq!(before, after, "the vault file is byte-identical after read facilities");
-    let gen_after = OpenVault::export(&path, b"a", b"b").unwrap().generation;
-    assert_eq!(gen_before, gen_after, "generation unchanged");
-    cleanup(&path);
-}
-
-#[test]
-fn export_then_import_tree_round_trips() {
-    // Seed a vault with an account, three docs across partitions, and a record
-    // that references one doc (so the consistency check is exercised on import).
-    let (path, docs) = seed_multi_partition("exptree", b"o1", b"o2");
-    {
-        let mut v = OpenVault::open(path.clone(), b"o1", b"o2").unwrap();
-        let mut tw = crate::records::TrustWill::new().unwrap();
-        tw.file = Some(docs[0].0.clone());
-        records::upsert(&mut v.vault.trust_wills, tw);
-        v.save().unwrap();
-    }
-    // Decrypt to a plaintext mirror.
-    let mirror = std::env::temp_dir().join(format!("pmmirror-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    assert!(mirror.join("vault.json").exists());
-    assert!(mirror.join("manifest/manifest.0.json").exists());
-    assert!(mirror.join("volume/vol.0").join(&docs[0].0).exists());
-
-    // Rebuild a fresh encrypted vault from the mirror under NEW passwords.
-    let dest_dir = std::env::temp_dir().join(format!("pmimport-{}", nanos()));
-    let dest = dest_dir.join(VAULT_FILE);
-    drop(OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()).unwrap());
-
-    // Only the new passwords open it; every record and document round-tripped.
-    assert!(OpenVault::open(dest.clone(), b"o1", b"o2").is_err(), "old passwords must not work");
-    let v = OpenVault::open(dest.clone(), b"n1", b"n2").unwrap();
-    assert_eq!(v.vault.accounts.len(), 1);
-    assert_eq!(v.vault.trust_wills.len(), 1);
-    for (id, body) in &docs {
-        assert_eq!(&v.read_document(id).unwrap()[..], &body[..], "doc {id} survives the round-trip");
-    }
-    // import-tree refuses to overwrite an existing vault.
-    assert!(matches!(
-        OpenVault::import_tree(&mirror, &dest, b"x", b"y", fast()),
-        Err(VaultError::AlreadyExists(_))
-    ));
-
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(&dest_dir).ok();
-    cleanup(&path);
-}
-
-#[test]
-fn export_tree_writes_documents_tree_and_per_tab_csv() {
-    // export_tree also writes a human-browsable documents/<virtual-path> tree (alongside the
-    // id-keyed volume/ that import reads) and one CSV per record tab.
-    let path = tmp_path("exptree-extras");
-    let body = vec![7u8; 200];
-    let src = write_src("exptree-extras", &body);
-    {
-        let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
-        let id = v.add_document("general-documents/passport", "scan.pdf", &src).unwrap();
-        let mut gd = records::GeneralDocument::new().unwrap();
-        gd.title = "Passport".into();
-        gd.file = Some(id);
-        records::upsert(&mut v.vault.general_documents, gd);
-        let mut a = records::Account::new().unwrap();
-        a.owner = "Jane".into();
-        a.username = "jane".into();
-        a.password = "pw".into();
-        records::upsert(&mut v.vault.accounts, a);
-        v.save().unwrap();
-    }
-    let mirror = std::env::temp_dir().join(format!("pmmirror-extras-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-
-    // Human tree: the document recreated at its virtual path, with the decrypted bytes.
-    let tree_file = mirror.join("documents/general-documents/passport/scan.pdf");
-    assert!(tree_file.exists(), "documents/ tree file missing: {}", tree_file.display());
-    assert_eq!(std::fs::read(&tree_file).unwrap(), body, "tree copy has the decrypted bytes");
-    // A CSV per tab; the accounts CSV carries the row.
-    for f in ["urgent.csv", "accounts.csv", "general-documents.csv", "assets-liabilities.csv", "real-estate.csv", "taxes.csv", "trust-will.csv", "instructions.csv"] {
-        assert!(mirror.join("csv").join(f).exists(), "missing csv/{f}");
-    }
-    assert!(std::fs::read_to_string(mirror.join("csv/accounts.csv")).unwrap().contains("jane"));
-    // The id-keyed volume + manifest (import's canonical round-trip source) are still written.
-    assert!(mirror.join("manifest/manifest.0.json").exists());
-    assert!(mirror.join("volume/vol.0").exists());
-
-    std::fs::remove_dir_all(&mirror).ok();
-    let _ = std::fs::remove_file(&src);
-    cleanup(&path);
-}
-
-#[test]
-fn export_tree_completes_when_a_cosmetic_human_copy_name_is_too_long() {
-    // Audit F2: two documents that legitimately share a ~255-byte single-component
-    // filename collide in the human documents/ tree; the second's disambiguated name
-    // (`stem_1` or `stem_<id>`) exceeds NAME_MAX, so its create fails ENAMETOOLONG.
-    // That COSMETIC copy must be skipped, NOT abort the whole export — the authoritative
-    // id-keyed volume/ + manifest + CSV mirror must still complete and round-trip.
-    let path = tmp_path("exptree-longname");
-    let body1 = vec![1u8; 64];
-    let body2 = vec![2u8; 64];
-    let src1 = write_src("exptree-longname-1", &body1);
-    let src2 = write_src("exptree-longname-2", &body2);
-    // A 255-byte single filename component: virtual_path("", name) == "/" + 255 == MAX_PATH_LEN.
-    let name = format!("{}.pdf", "a".repeat(storage::MAX_PATH_LEN - 1 - 4));
-    assert_eq!(virtual_path("", &name).len(), storage::MAX_PATH_LEN);
-    let (id1, id2) = {
-        let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
-        let id1 = v.add_document("", &name, &src1).unwrap();
-        let id2 = v.add_document("", &name, &src2).unwrap(); // legitimately shares the virtual path
-        v.save().unwrap();
-        (id1, id2)
-    };
-    let mirror = std::env::temp_dir().join(format!("pmmirror-longname-{}", nanos()));
-    // COMPLETES despite the second cosmetic copy's name being too long (pre-F2 this aborted).
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    // Authoritative mirror is complete: both id-keyed blobs + manifest + CSVs present.
-    assert!(mirror.join("volume/vol.0").join(&id1).exists(), "id1 blob written");
-    assert!(mirror.join("volume/vol.0").join(&id2).exists(), "id2 blob written");
-    assert!(mirror.join("manifest/manifest.0.json").exists(), "manifest written");
-    assert!(mirror.join("csv/accounts.csv").exists(), "CSVs written (the loop ran to completion)");
-    // And it round-trips: both documents restore from the id-keyed mirror under new passwords.
-    let dest_dir = std::env::temp_dir().join(format!("pmimport-longname-{}", nanos()));
-    let dest = dest_dir.join(VAULT_FILE);
-    drop(OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()).unwrap());
-    let v = OpenVault::open(dest.clone(), b"n1", b"n2").unwrap();
-    assert_eq!(&v.read_document(&id1).unwrap()[..], &body1[..], "doc1 round-trips");
-    assert_eq!(&v.read_document(&id2).unwrap()[..], &body2[..], "doc2 round-trips");
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(&dest_dir).ok();
-    let _ = std::fs::remove_file(&src1);
-    let _ = std::fs::remove_file(&src2);
-    cleanup(&path);
-}
-
-#[cfg(unix)]
-#[test]
-fn export_tree_refuses_a_symlinked_out_root() {
-    // Audit R4-1: a symlink pre-planted at the export OUT root must not redirect the
-    // whole-vault cleartext (vault.json etc.) into the attacker's directory.
-    use std::os::unix::fs::symlink;
-    let path = tmp_path("exptree-symroot");
-    let src = write_src("exptree-symroot", b"doc");
-    {
-        let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
-        v.add_document("general-documents/x", "x.pdf", &src).unwrap();
-        let mut a = records::Account::new().unwrap();
-        a.owner = "o".into();
-        a.username = "u".into();
-        a.password = "secret".into();
-        records::upsert(&mut v.vault.accounts, a);
-        v.save().unwrap();
-    }
-    let attacker = std::env::temp_dir().join(format!("pmattacker-root-{}", nanos()));
-    fs::create_dir_all(&attacker).unwrap();
-    let out = std::env::temp_dir().join(format!("pmout-symroot-{}", nanos()));
-    symlink(&attacker, &out).unwrap();
-    let res = OpenVault::export_tree(&path, b"o1", b"o2", &out);
-    assert!(res.is_err(), "export_tree must refuse a symlinked OUT root");
-    assert!(!attacker.join("vault.json").exists(), "no cleartext escaped into the symlink target");
-    fs::remove_file(&out).ok();
-    fs::remove_dir_all(&attacker).ok();
-    let _ = fs::remove_file(&src);
-    cleanup(&path);
-}
-
-#[cfg(unix)]
-#[test]
-fn export_tree_refuses_a_symlinked_subdir() {
-    // Audit R4-2: a symlink pre-planted at an AUTHORITATIVE subdir (out/volume) must not
-    // redirect decrypted document blobs outside the export root.
-    use std::os::unix::fs::symlink;
-    let path = tmp_path("exptree-symsub");
-    let src = write_src("exptree-symsub", b"docbytes");
-    let id = {
-        let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
-        let id = v.add_document("general-documents/x", "x.pdf", &src).unwrap();
-        v.save().unwrap();
-        id
-    };
-    let out = std::env::temp_dir().join(format!("pmout-symsub-{}", nanos()));
-    fs::create_dir_all(&out).unwrap();
-    let attacker = std::env::temp_dir().join(format!("pmattacker-sub-{}", nanos()));
-    fs::create_dir_all(&attacker).unwrap();
-    symlink(&attacker, out.join("volume")).unwrap(); // pre-plant out/volume -> attacker
-    let res = OpenVault::export_tree(&path, b"o1", b"o2", &out);
-    assert!(res.is_err(), "export_tree must refuse a symlinked volume/ subdir");
-    assert!(!attacker.join("vol.0").join(&id).exists(), "no blob written through the symlinked subdir");
-    fs::remove_dir_all(&out).ok();
-    fs::remove_dir_all(&attacker).ok();
-    let _ = fs::remove_file(&src);
-    cleanup(&path);
-}
-
-#[test]
-fn import_tree_rejects_a_tail_truncated_mirror() {
-    // Audit R4-3: a mirror missing its HIGHER (tail) partitions is a clean contiguous prefix
-    // the middle-gap guard cannot catch; the recorded partition count makes import fail closed.
-    let (path, _docs) = seed_multi_partition("tailtrunc", b"o1", b"o2");
-    let mirror = std::env::temp_dir().join(format!("pmtail-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    let hi = highest_mirror_manifest(&mirror.join("manifest")).expect("multi-partition mirror");
-    assert!(hi >= 1, "seed must produce >1 partition (highest {hi})");
-    // Truncate the tail: remove the highest partition's manifest + volume dir, as an export
-    // aborted at a partition boundary would leave. The lower partitions stay a clean prefix.
-    fs::remove_file(mirror.join("manifest").join(format!("manifest.{hi}.json"))).unwrap();
-    fs::remove_dir_all(mirror.join("volume").join(format!("vol.{hi}"))).unwrap();
-    let dest = std::env::temp_dir().join(format!("pmtail-imp-{}", nanos())).join(VAULT_FILE);
-    let res = OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast());
-    assert!(res.is_err(), "import must refuse a tail-truncated mirror (partition-count mismatch)");
-    fs::remove_dir_all(&mirror).ok();
-    cleanup(&path);
-}
-
-#[test]
-fn import_tree_rejects_a_manifest_with_too_many_entries() {
-    // Audit R5-1 / round-1 L3: a crafted mirror packing > MAX_MANIFEST_ENTRIES tiny entries
-    // into one partition must be rejected (TooLarge) BEFORE the O(M^2) per-entry import loop,
-    // not hang for hours.
-    let path = tmp_path("import-overcount");
-    let src = write_src("import-overcount", b"x");
-    {
-        let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
-        v.add_document("general-documents/x", "x.pdf", &src).unwrap();
-        v.save().unwrap();
-    }
-    let mirror = std::env::temp_dir().join(format!("pmovercount-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    // Overwrite manifest.0.json with one more than the cap of minimal entries (the count
-    // check fires before any per-entry id/path validation, so identical dummies are fine).
-    let n = storage::MAX_MANIFEST_ENTRIES + 1;
-    let entries: Vec<ManifestEntry> = (0..n)
-        .map(|_| ManifestEntry { id: "a".into(), path: "/a".into(), size: 1, offset: 0, length: 1, uploaded_at: 0 })
-        .collect();
-    let man = serde_json::to_vec(&entries).unwrap();
-    fs::write(mirror.join("manifest").join("manifest.0.json"), &man).unwrap();
-    let dest = std::env::temp_dir().join(format!("pmovercount-imp-{}", nanos())).join(VAULT_FILE);
-    // `OpenVault` has no `Debug` (it holds secrets), so match rather than format the Ok arm.
-    match OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()) {
-        Err(VaultError::Storage(StorageError::TooLarge)) => {}
-        Err(e) => panic!("expected TooLarge, got Err({e:?})"),
-        Ok(_) => panic!("expected TooLarge, but import SUCCEEDED on an over-count manifest"),
-    }
-    fs::remove_dir_all(&mirror).ok();
-    let _ = fs::remove_file(&src);
-    cleanup(&path);
-}
-
-#[test]
-fn import_tree_sanitizes_spoofed_category_names() {
-    // import_tree adopts vault.categories WHOLESALE from an UNTRUSTED mirror. add_* never
-    // sanitizes, so the source stores RAW spoofed names (simulating a crafted mirror); import
-    // must display_safe-neutralize them — the fourth untrusted-category path, now consistent
-    // with plan/apply/sync.
-    let path = tmp_path("imp-cat-src");
-    let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
-    v.vault.categories.add_asset_type("Bank\u{202e}x"); // RLO override (stored raw)
-    v.vault.categories.add_account_type("Cre\u{200b}dit"); // zero-width space
-    v.vault.categories.add_account_subtype("Cre\u{200b}dit", "Vi\u{200c}sa");
-    v.save().unwrap();
-
-    let mirror = std::env::temp_dir().join(format!("pmcatmirror-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    let dest_dir = std::env::temp_dir().join(format!("pmcatimp-{}", nanos()));
-    let dest = dest_dir.join(VAULT_FILE);
-    drop(OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()).unwrap());
-
-    let imported = OpenVault::open(dest.clone(), b"n1", b"n2").unwrap();
-    let san_asset = records::display_safe("Bank\u{202e}x");
-    let san_type = records::display_safe("Cre\u{200b}dit");
-    let san_sub = records::display_safe("Vi\u{200c}sa");
-    assert!(imported.vault.categories.asset.iter().any(|x| x.as_str() == san_asset));
-    assert!(
-        !imported.vault.categories.asset.iter().any(|x| x.as_str().contains('\u{202e}')),
-        "raw bidi-spoofed asset type must NOT survive import"
-    );
-    assert!(
-        imported
-            .vault
-            .categories
-            .account
-            .iter()
-            .any(|a| a.name == san_type && a.subtypes.iter().any(|s| s.as_str() == san_sub)),
-        "account type + subtype sanitized on import: {:?}",
-        imported.vault.categories.account
-    );
-    assert!(
-        !imported.vault.categories.account.iter().any(|a| a.name.contains('\u{200b}')),
-        "raw zero-width-spoofed account type must NOT survive import"
-    );
-
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(&dest_dir).ok();
-    cleanup(&path);
-}
-
-#[test]
-fn import_tree_rejects_a_non_contiguous_mirror() {
-    // A mirror with a missing MIDDLE manifest must FAIL CLOSED, never silently drop the
-    // documents in the surviving higher partitions — symmetric with VolumeStore::open's
-    // non-contiguous-partition guard. (seed_multi_partition spans partitions 0,1,2.)
-    let (path, _docs) = seed_multi_partition("impgap", b"o1", b"o2");
-    let mirror = std::env::temp_dir().join(format!("pmgap-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    assert!(mirror.join("manifest/manifest.2.json").exists(), "seed should span >= 3 partitions");
-    // Lose the MIDDLE manifest (1); 0 and 2 survive → a gap the loop would silently truncate.
-    std::fs::remove_file(mirror.join("manifest/manifest.1.json")).unwrap();
-    let dest = std::env::temp_dir().join(format!("pmgapd-{}", nanos())).join(VAULT_FILE);
-    assert!(
-        matches!(
-            OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()),
-            Err(VaultError::Storage(StorageError::Corrupt(_)))
-        ),
-        "a non-contiguous mirror (missing middle manifest) must be rejected"
-    );
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(parent_dir(&dest)).ok();
-    cleanup(&path);
-}
-
-#[test]
-fn import_tree_rejects_oversized_manifest() {
-    // A crafted mirror with an oversized manifest must be rejected before the
-    // wholesale read (no OOM), like every other manifest-ingest path.
-    let (path, _docs) = seed_multi_partition("impbig", b"o1", b"o2");
-    let mirror = std::env::temp_dir().join(format!("pmbig-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    {
-        // Sparse-extend manifest.0.json past the cap (no real bytes written).
-        let f = OpenOptions::new().write(true).open(mirror.join("manifest/manifest.0.json")).unwrap();
-        f.set_len(storage::MAX_MANIFEST_SIZE + 1).unwrap();
-    }
-    let dest = std::env::temp_dir().join(format!("pmbigd-{}", nanos())).join(VAULT_FILE);
-    assert!(matches!(
-        OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()),
-        Err(VaultError::TooLarge)
-    ));
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(parent_dir(&dest)).ok();
-    cleanup(&path);
-}
-
-#[cfg(unix)]
-#[test]
-fn import_tree_rejects_symlink_blob() {
-    // A blob replaced by a symlink (e.g. -> /dev/zero or an arbitrary file) is
-    // rejected rather than followed.
-    let (path, docs) = seed_multi_partition("impsym", b"o1", b"o2");
-    let mirror = std::env::temp_dir().join(format!("pmsym-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    let blob = mirror.join("volume/vol.0").join(&docs[0].0);
-    std::fs::remove_file(&blob).unwrap();
-    std::os::unix::fs::symlink("/etc/hostname", &blob).unwrap();
-    let dest = std::env::temp_dir().join(format!("pmsymd-{}", nanos())).join(VAULT_FILE);
-    assert!(matches!(
-        OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()),
-        Err(VaultError::Storage(_))
-    ));
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(parent_dir(&dest)).ok();
-    cleanup(&path);
-}
-
-#[cfg(unix)]
-#[test]
-fn import_tree_rejects_symlinked_partition_dir() {
-    // A symlinked INTERMEDIATE directory (here vol.0 -> elsewhere) must be rejected:
-    // `read_capped`'s O_NOFOLLOW only guards the final component, so without the
-    // `reject_symlink_dir` guard a symlinked `vol.<p>/` would redirect blob reads
-    // outside the mirror (audit U-2).
-    let (path, _docs) = seed_multi_partition("impsymdir", b"o1", b"o2");
-    let mirror = std::env::temp_dir().join(format!("pmsymdir-{}", nanos()));
-    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
-    let vol0 = mirror.join("volume/vol.0");
-    let elsewhere = mirror.join("volume/elsewhere");
-    std::fs::rename(&vol0, &elsewhere).unwrap(); // move the real partition aside...
-    std::os::unix::fs::symlink(&elsewhere, &vol0).unwrap(); // ...and symlink to it
-    let dest = std::env::temp_dir().join(format!("pmsymdird-{}", nanos())).join(VAULT_FILE);
-    assert!(matches!(
-        OpenVault::import_tree(&mirror, &dest, b"n1", b"n2", fast()),
-        Err(VaultError::Storage(_))
-    ));
-    std::fs::remove_dir_all(&mirror).ok();
-    std::fs::remove_dir_all(parent_dir(&dest)).ok();
-    cleanup(&path);
-}
-
-#[test]
 fn set_volume_max_size_governs_future_placement() {
     let path = tmp_path("volcfg");
     let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
@@ -2514,13 +2024,11 @@ fn set_volume_max_size_governs_future_placement() {
     // A further doc now rolls into a fresh partition.
     v.add_document("/c", "c.bin", &src).unwrap();
     drop(v);
-    // All three manifest entries survive; the third is in its own partition.
-    let p1 = OpenVault::export_manifests(&path, b"a", b"b", Some(1)).unwrap();
-    assert_eq!(p1.len(), 1, "the post-resize doc landed in partition 1");
-    let all = OpenVault::export_manifests(&path, b"a", b"b", None).unwrap();
-    assert_eq!(all.len(), 3);
-    // The persisted (clamped) setting is read back on reopen.
+    // All three manifest entries survive a reopen; the third is in its own partition.
     let reopened = OpenVault::open(path.clone(), b"a", b"b").unwrap();
+    assert_eq!(reopened.storage.partition_entries(1).count(), 1, "the post-resize doc landed in partition 1");
+    assert_eq!(reopened.storage.entries().count(), 3);
+    // The persisted (clamped) setting is read back on reopen.
     assert_eq!(reopened.volume_max_size(), MIN_VOLUME_MAX_SIZE);
     cleanup(&path);
     fs::remove_file(&src).ok();
@@ -2857,19 +2365,17 @@ fn orphaned_blob_after_unlink_save_opens_cleanly() {
 }
 
 #[test]
-fn pending_rekey_blocks_read_facilities_and_backup() {
+fn pending_rekey_blocks_backup() {
+    // A read-only open refuses a vault with a staged rekey, so the session opens first
+    // and the rekey appears afterwards, as another process's crashed password change
+    // would. The snapshot must still refuse to pair an old-key vault.pmv with a new-key
+    // store.
     let (path, _docs) = seed_multi_partition("rkblock", b"a", b"b");
+    let v = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
     stage_ready_rekey(&path, b"a", b"b", b"n1", b"n2"); // a complete READY staging
-    assert!(matches!(
-        OpenVault::export_documents(&path, b"a", b"b", None),
-        Err(VaultError::RekeyPending)
-    ));
-    assert!(matches!(
-        OpenVault::export_manifests(&path, b"a", b"b", None),
-        Err(VaultError::RekeyPending)
-    ));
     let dest = std::env::temp_dir().join(format!("pmbk-{}", nanos()));
-    assert!(matches!(backup(&path, &dest), Err(VaultError::RekeyPending)));
+    assert!(matches!(v.backup(&dest), Err(VaultError::RekeyPending)));
+    drop(v);
     let _ = fs::remove_dir_all(&dest);
     cleanup(&path);
 }
@@ -3297,35 +2803,10 @@ fn deleted_document_stays_deleted_after_manifest_loss_and_compact() {
 }
 
 #[test]
-fn import_tree_rejects_duplicate_blob_id_in_mirror() {
-    // R-8: a mirror listing the same id twice would leave two frames for one id,
-    // enabling a later truncation to roll the document back to a stale version.
-    let src = tmp_src("dupid");
-    fs::create_dir_all(src.join("manifest")).unwrap();
-    fs::create_dir_all(src.join("volume").join("vol.0")).unwrap();
-    let mut vault = Vault::default();
-    vault.version = FORMAT_VERSION;
-    vault.id = "abcd1234".into();
-    fs::write(src.join("vault.json"), serde_json::to_vec(&vault).unwrap()).unwrap();
-    let id = "aa".repeat(16); // 32 lowercase hex
-    let entries = serde_json::json!([
-        {"id": id, "path": "x/a", "size": 1, "offset": 0, "length": 1, "uploaded_at": 0},
-        {"id": id, "path": "x/b", "size": 1, "offset": 1, "length": 1, "uploaded_at": 0},
-    ]);
-    fs::write(src.join("manifest").join("manifest.0.json"), serde_json::to_vec(&entries).unwrap()).unwrap();
-    fs::write(src.join("volume").join("vol.0").join(&id), b"x").unwrap();
-    let dest = tmp_path("impdup");
-    let res = OpenVault::import_tree(&src, &dest, b"a", b"b", fast());
-    assert!(res.is_err(), "duplicate blob id in the mirror manifest must be rejected");
-    let _ = fs::remove_dir_all(&src);
-    let _ = fs::remove_dir_all(parent_dir(&dest));
-}
-
-#[test]
 fn open_writable_session_can_back_up_without_self_deadlock() {
-    // R-9 regression: an OPEN writable session backs up via OpenVault::backup
-    // (reusing its held lock). The free `backup` would self-deadlock here because
-    // flock binds to the open file description (a second in-process acquire blocks).
+    // R-9 regression: an OPEN writable session backs up via OpenVault::backup, reusing
+    // its held lock. Re-acquiring it would self-deadlock, because flock binds to the open
+    // file description (a second in-process acquire blocks).
     let path = tmp_path("r9backup");
     let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
     records::upsert(&mut v.vault.accounts, sample_account("u", "p"));
@@ -3334,16 +2815,18 @@ fn open_writable_session_can_back_up_without_self_deadlock() {
     // The method works while the session is open...
     let bp = v.backup(&dest).expect("OpenVault::backup succeeds while the session holds the lock");
     assert!(bp.exists());
-    // ...whereas the free function self-deadlocks (the regression we fixed).
+    // ...whereas a READ-ONLY session, which takes the lock for its snapshot, is refused
+    // while the writable one holds it, rather than copying under a live writer.
     //
     // Only meaningful WITH the lock feature. Without it `WriteLock::acquire` is an
-    // unconditional `Ok`, so the free function simply succeeds and there is no
-    // self-deadlock to assert. This assertion was ungated, so the whole test failed
-    // under `--no-default-features` — the configuration the mobile and static-musl
-    // builds use, and one CI never runs (every CI invocation is `--workspace`, which
-    // unifies features and turns the lock back on).
+    // unconditional `Ok`, so the snapshot simply succeeds. This assertion was once
+    // ungated, so the whole test failed under `--no-default-features` — the configuration
+    // the mobile build uses.
     #[cfg(feature = "single-writer-lock")]
-    assert!(matches!(backup(&path, &dest), Err(VaultError::Locked)), "free backup is Locked while a session is open");
+    {
+        let ro = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
+        assert!(matches!(ro.backup(&dest), Err(VaultError::Locked)), "a read-only snapshot waits for the writer");
+    }
     // The produced backup actually opens.
     OpenVault::open(bp.clone(), b"a", b"b").expect("backup is a valid, openable vault");
     drop(v);
@@ -3460,25 +2943,64 @@ fn backup_refuses_symlinked_destination() {
     // Defense in depth: an attacker who can write the vault dir must not be able
     // to redirect a backup through a symlinked destination directory.
     let path = tmp_path("bksym");
-    OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
+    drop(OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap());
+    let v = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
     let realdest = std::env::temp_dir().join(format!("pmbkreal-{}", nanos()));
     fs::create_dir_all(&realdest).unwrap();
     let linkdest = std::env::temp_dir().join(format!("pmbklink-{}", nanos()));
     std::os::unix::fs::symlink(&realdest, &linkdest).unwrap();
-    let err = backup(&path, &linkdest).unwrap_err();
+    let err = v.backup(&linkdest).unwrap_err();
     assert!(matches!(err, VaultError::Storage(_)), "symlinked dest refused, got {err:?}");
     // A normal (non-symlink) destination still backs up fine.
-    let bp = backup(&path, &realdest).unwrap();
+    let bp = v.backup(&realdest).unwrap();
     assert!(bp.exists());
     cleanup(&path);
     let _ = fs::remove_dir_all(&realdest);
     let _ = fs::remove_file(&linkdest);
 }
 
+/// Windows reserved names are RENAMED with a `_` prefix, at the leaf and at every
+/// directory level, never dropped: dropping a level would collapse two documents that
+/// differ only by it into one folder (audit 2026-07-25 round 2). Trailing dots and
+/// spaces go (Windows aliases them away); COM0/LPT0 are ordinary names.
+#[test]
+fn doc_tree_relpath_renames_reserved_names_and_keeps_every_level() {
+    let rel = |vpath: &str| doc_tree_relpath(vpath, "theid");
+    assert_eq!(rel("CON"), PathBuf::from("_CON"));
+    assert_eq!(rel("nul.txt"), PathBuf::from("_nul.txt"));
+    assert_eq!(rel("COM1"), PathBuf::from("_COM1"));
+    assert_eq!(rel("CON/sub/f.txt"), PathBuf::from("_CON/sub/f.txt"));
+    assert_ne!(rel("CON/sub/f.txt"), rel("sub/f.txt"), "a reserved level must not collapse onto the path that never had it");
+    assert_eq!(rel("CONIN$.txt"), PathBuf::from("_CONIN$.txt"));
+    assert_eq!(rel("com\u{00B9}.log"), PathBuf::from("_com\u{00B9}.log"));
+    assert_eq!(rel("docs/CONIN$/deed.pdf"), PathBuf::from("docs/_CONIN$/deed.pdf"));
+    assert_eq!(rel("report.pdf. ."), PathBuf::from("report.pdf"));
+    assert_eq!(rel("LPT0.log"), PathBuf::from("LPT0.log"));
+    assert_eq!(rel("plain/ordinary.pdf"), PathBuf::from("plain/ordinary.pdf"));
+}
+
+/// An export never overwrites: an existing name gets the first free `_N` suffix.
+#[test]
+fn unique_export_path_never_returns_an_existing_file() {
+    let dir = std::env::temp_dir().join(format!("vaultis-uniq-{}", nanos()));
+    fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("doc.txt");
+    assert_eq!(unique_export_path(p.clone(), None), p, "a free path is returned as-is");
+    fs::write(&p, b"x").unwrap();
+    let u = unique_export_path(p.clone(), None);
+    assert_eq!(u.file_name().unwrap().to_str().unwrap(), "doc_1.txt");
+    assert!(!u.exists());
+    // With a fallback token the `_N` range still wins first; the token is only wired in.
+    let u2 = unique_export_path(p.clone(), Some("abc123"));
+    assert_ne!(u2, p);
+    assert!(!u2.exists());
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// EXPORT CONTAINMENT (adversarial corpus). `doc_tree_relpath` is the only thing
 /// standing between a document path carried INSIDE a vault — which can come from a
-/// hostile vault via `import_tree` or a cross-vault merge — and a real filesystem
-/// write in `export_document_into` / `export_tree`. It had no direct test; its
+/// hostile vault via a cross-vault merge — and a real filesystem write in
+/// `export_document_into`. It had no direct test; its
 /// containment was only ever exercised incidentally through the export paths.
 ///
 /// Every component of the result must be `Component::Normal`. That single assertion
@@ -3742,67 +3264,6 @@ fn mut_module_size_consts_have_exact_values() {
 }
 
 #[test]
-fn mut_import_tree_vault_id_length_boundary() {
-    // import_tree line: `id.is_empty() || id.len() > 64 || !alphanumeric`.
-    // An id of EXACTLY 64 ascii-alnum chars must be accepted (real: `64 > 64`
-    // is false). The `>`->`==`/`>=` mutants would reject 64 -> import fails, so a
-    // SUCCESSFUL import at exactly 64 distinguishes the real operator from them.
-    let id64: String = "a".repeat(64);
-    assert_eq!(id64.len(), 64);
-    let src = tmp_src("idlen64");
-    let mut vault = Vault::default();
-    vault.version = FORMAT_VERSION;
-    vault.id = id64;
-    fs::write(src.join("vault.json"), serde_json::to_vec(&vault).unwrap()).unwrap();
-    let dest = tmp_path("impidlen64");
-    let v = OpenVault::import_tree(&src, &dest, b"a", b"b", fast())
-        .expect("a 64-char alphanumeric mirror id must import successfully");
-    drop(v);
-    let _ = fs::remove_dir_all(&src);
-    cleanup(&dest);
-}
-
-#[test]
-fn mut_import_tree_vault_id_over_length_rejected() {
-    // An id of 65 ascii-alnum chars violates ONLY the `id.len() > 64` clause
-    // (not is_empty, not the alnum check). Real code rejects it. The `||`->`&&`
-    // mutant (col 32) would make the chain require is_empty too -> false -> the id
-    // passes and the 65-char (still a valid filename) import SUCCEEDS, so a
-    // REJECTION here kills `||`->`&&`. The `>`->`==`/`>=` mutants still reject 65,
-    // so this test isolates the OR-vs-AND change.
-    let id65: String = "a".repeat(65);
-    assert_eq!(id65.len(), 65);
-    let src = tmp_src("idlen65");
-    let mut vault = Vault::default();
-    vault.version = FORMAT_VERSION;
-    vault.id = id65;
-    fs::write(src.join("vault.json"), serde_json::to_vec(&vault).unwrap()).unwrap();
-    let dest = tmp_path("impidlen65");
-    let res = OpenVault::import_tree(&src, &dest, b"a", b"b", fast());
-    assert!(res.is_err(), "a 65-char mirror id exceeds the 64-char cap and must be rejected");
-    let _ = fs::remove_dir_all(&src);
-    let _ = fs::remove_dir_all(parent_dir(&dest));
-}
-
-#[test]
-fn mut_import_tree_empty_vault_id_rejected() {
-    // The empty-id case violates ONLY the `id.is_empty()` clause. Real code rejects
-    // it. The `||`->`&&` mutant would require all three clauses, so an empty id
-    // (len 0 > 64 is false) would NOT be rejected here -> complements the 65-char
-    // test from the other side of the OR.
-    let src = tmp_src("idempty");
-    let mut vault = Vault::default();
-    vault.version = FORMAT_VERSION;
-    vault.id = String::new();
-    fs::write(src.join("vault.json"), serde_json::to_vec(&vault).unwrap()).unwrap();
-    let dest = tmp_path("impidempty");
-    let res = OpenVault::import_tree(&src, &dest, b"a", b"b", fast());
-    assert!(res.is_err(), "an empty mirror id must be rejected");
-    let _ = fs::remove_dir_all(&src);
-    let _ = fs::remove_dir_all(parent_dir(&dest));
-}
-
-#[test]
 fn mut_add_document_size_cap_boundary() {
     // add_document line: `if meta.len() > MAX_DOC_SIZE { TooLarge }`.
     // A file of EXACTLY MAX_DOC_SIZE must be accepted (real: `cap > cap` is false;
@@ -3886,47 +3347,6 @@ fn mut_previous_access_returns_real_prior_timestamp_not_0_1_neg1() {
         "previous_access() ({prev}) must fall in [{before}, {after}] — the create-time stamp"
     );
     cleanup(&path);
-}
-
-#[test]
-fn mut_export_returns_real_vault_records_not_default() {
-    // Kills vault.rs:458 (export() replaced with Ok(Default::default())). A
-    // Default Vault has an empty account list, an empty id, and generation 0, so
-    // we seed a known account and require export() round-trips the REAL contents.
-    let path = tmp_path("mut-export");
-    let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
-    records::upsert(&mut v.vault.accounts, sample_account("octocat", "hunter2"));
-    v.save().unwrap();
-    drop(v); // release the single-writer lock before the associated-fn export
-
-    let exported = OpenVault::export(&path, b"a", b"b").unwrap();
-    // A Default::default() Vault would have none of these.
-    assert_eq!(exported.accounts.len(), 1, "export must return the real records, not an empty Default");
-    assert_eq!(exported.accounts[0].username, "octocat");
-    assert_eq!(exported.accounts[0].password, "hunter2");
-    assert!(!exported.id.is_empty(), "real vault has a non-empty id; a Default does not");
-    assert!(exported.generation >= 1, "real vault has a bumped generation; a Default is 0");
-    cleanup(&path);
-}
-
-#[test]
-fn mut_read_bounded_cap_boundary() {
-    // `read_bounded(path, max)` rejects only when len > max. Pin the exact edge:
-    // a file of EXACTLY `max` bytes reads OK (kills `> -> >=`, which would reject
-    // len == max), and one byte over is TooLarge (kills dropping the rejection).
-    let max: u64 = 16;
-    let exact = write_src("rb_exact", &vec![0xABu8; max as usize]);
-    let got = read_bounded(&exact, max).expect("a file of exactly `max` bytes must read OK");
-    assert_eq!(got.len() as u64, max);
-    assert_eq!(got, vec![0xABu8; max as usize]);
-    fs::remove_file(&exact).ok();
-
-    let over = write_src("rb_over", &vec![0xCDu8; (max + 1) as usize]);
-    assert!(
-        matches!(read_bounded(&over, max), Err(VaultError::TooLarge)),
-        "one byte over `max` must be TooLarge"
-    );
-    fs::remove_file(&over).ok();
 }
 
 #[test]
@@ -4466,8 +3886,8 @@ fn merge_preview_count_matches_apply_for_sanitize_colliding_types() {
 #[test]
 fn merge_preview_sanitizes_untrusted_source_record_labels() {
     // A crafted SOURCE vault must not inject bidi/zero-width characters into the merge
-    // preview label the user authorizes (terminal/GUI spoofing). The label is cleaned
-    // at the source in plan_collection, so neither the CLI nor the GUI renderer is spoofable.
+    // preview label the user authorizes. The label is cleaned at the source in
+    // plan_collection, so no renderer of the preview is spoofable.
     let s_path = tmp_path("merge-spoof-src");
     let mut s = OpenVault::create(s_path.clone(), b"s1", b"s2", fast()).unwrap();
     let mut a = acct_with("spoof", "alice", "pw", 100);
@@ -4527,6 +3947,79 @@ fn merge_ignores_older_or_equal_and_current_only_records() {
     assert_eq!(c.vault.accounts.iter().find(|a| a.id == "b").unwrap().password, "cur-equal");
     cleanup(&s_path);
     cleanup(&c_path);
+}
+
+/// What replaces rebuilding a vault from a plaintext mirror (the removed `import-tree`):
+/// create a new vault, under new passwords and if wanted a stronger key-derivation cost,
+/// then "Update from" the old one. Every record of every kind must arrive verbatim, edit
+/// history included, with every document it references.
+#[test]
+fn a_new_vault_updated_from_an_old_one_carries_every_record_and_document() {
+    let s_path = tmp_path("carry-src");
+    let mut s = OpenVault::create(s_path.clone(), b"o1", b"o2", fast()).unwrap();
+    let mut docs = Vec::new();
+    for (i, body) in [&b"the deed"[..], b"a tax return", b"a passport", b"title papers"].into_iter().enumerate() {
+        let src = write_src(&format!("carry-{i}"), body);
+        docs.push((s.add_document(&format!("carry/{i}"), &format!("f{i}.pdf"), &src).unwrap(), body.to_vec()));
+        fs::remove_file(&src).ok();
+    }
+    records::upsert(&mut s.vault.urgent, records::Urgent::new().unwrap());
+    records::upsert(&mut s.vault.instructions, records::Instruction::new().unwrap());
+    let mut tw = records::TrustWill::new().unwrap();
+    tw.file = Some(docs[0].0.clone());
+    records::upsert(&mut s.vault.trust_wills, tw);
+    records::upsert(&mut s.vault.assets, records::AssetLiability::new().unwrap());
+    let mut acct = sample_account("alice", "first-password");
+    records::upsert(&mut s.vault.accounts, acct.clone());
+    acct.password = "second-password".into();
+    records::upsert(&mut s.vault.accounts, acct); // an edit, so the account has history
+    let mut tax = records::TaxFiling::new().unwrap();
+    tax.documents.push(docs[1].0.clone());
+    records::upsert(&mut s.vault.tax_filings, tax);
+    let mut gd = records::GeneralDocument::new().unwrap();
+    gd.file = Some(docs[2].0.clone());
+    records::upsert(&mut s.vault.general_documents, gd);
+    let mut re = records::RealEstate::new().unwrap();
+    re.documents.push(docs[3].0.clone());
+    records::upsert(&mut s.vault.real_estate, re);
+    records::upsert(&mut s.vault.zakat, records::ZakatEntry::new().unwrap());
+    s.save().unwrap();
+    drop(s);
+
+    let stronger = KdfParams { t_cost: fast().t_cost + 1, ..fast() };
+    let n_path = tmp_path("carry-new");
+    let mut n = OpenVault::create(n_path.clone(), b"n1", b"n2", stronger).unwrap();
+    let source = OpenVault::open_read_only(s_path.clone(), b"o1", b"o2").unwrap();
+    let report = n.apply_merge_from(&source).unwrap();
+    assert_eq!((report.records_added, report.blobs_copied), (9, 4), "one record of each kind, four documents");
+    drop(n);
+
+    let n = OpenVault::open_read_only(n_path.clone(), b"n1", b"n2").unwrap();
+    let all = |v: &records::Vault| {
+        [
+            serde_json::to_value(&v.urgent),
+            serde_json::to_value(&v.instructions),
+            serde_json::to_value(&v.trust_wills),
+            serde_json::to_value(&v.assets),
+            serde_json::to_value(&v.accounts),
+            serde_json::to_value(&v.real_estate),
+            serde_json::to_value(&v.tax_filings),
+            serde_json::to_value(&v.general_documents),
+            serde_json::to_value(&v.zakat),
+        ]
+        .map(Result::unwrap)
+    };
+    assert_eq!(all(&n.vault), all(&source.vault), "every record arrives verbatim");
+    assert!(
+        n.vault.accounts[0].history.iter().any(|c| c.detail.contains("first-password")),
+        "the edit history came along"
+    );
+    for (id, body) in &docs {
+        assert_eq!(n.read_document(id).unwrap().as_slice(), body.as_slice());
+    }
+    drop(source);
+    cleanup(&s_path);
+    cleanup(&n_path);
 }
 
 #[test]

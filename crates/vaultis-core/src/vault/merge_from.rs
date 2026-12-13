@@ -24,9 +24,9 @@ impl OpenVault {
     pub fn plan_merge_from(&self, source: &OpenVault) -> Result<crate::merge::MergePlan, VaultError> {
         use std::collections::BTreeMap;
         // The source is UNTRUSTED: its `vault.id` is AEAD-authenticated but attacker-chosen,
-        // and it is rendered in the preview AND recorded in this vault's audit log. Apply the
-        // same allowlist `import_tree` uses (short ASCII-alphanumeric) so a crafted source
-        // can't inject control/bidi bytes into the UI or persist them into our audit.
+        // and it is rendered in the preview AND recorded in this vault's audit log. Allow
+        // only a short ASCII-alphanumeric id, so a crafted source can't inject control/bidi
+        // bytes into the UI or persist them into our audit.
         let sid = &source.vault.id;
         if sid.is_empty() || sid.len() > 64 || !sid.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(VaultError::Storage(StorageError::Corrupt(format!("unsafe vault id in merge source: {sid:?}"))));
@@ -182,7 +182,7 @@ impl OpenVault {
                         change: sel.change,
                         id: s.id().to_string(),
                         // Sanitize the UNTRUSTED source label for display: this string is
-                        // rendered into the CLI/GUI merge preview the user authorizes, so a
+                        // rendered into the merge preview the user authorizes, so a
                         // crafted source vault must not inject terminal escapes or bidi/zero-
                         // width characters that spoof which records are being merged in.
                         label: records::display_safe(&s.label()),

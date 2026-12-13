@@ -111,12 +111,10 @@ modified one.
 The app has **no import screen yet** (it is on the roadmap), and nothing syncs — you
 move the encrypted files yourself, over USB.
 
-On the computer, make a backup of your vault (this copies the encrypted `vault.pmv`
-plus the `manifest/` and `volume/` folders):
-
-```bash
-vaultis backup <path-to-your-vault> /tmp/vault-for-phone
-```
+On the computer, make a backup of your vault: open it in the desktop app, enter
+`/tmp/vault-for-phone` under **Config → Backup**, and click **Backup now**. That copies
+the encrypted `vault.pmv` plus the `manifest/` and `volume/` folders into a
+timestamped `backup-…` folder inside it; push that folder.
 
 Then push it into the app's private storage. Android does not let `adb push` write
 there directly, so it goes via a scratch directory:

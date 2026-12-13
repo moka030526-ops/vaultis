@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{self, CryptoError, KdfParams, Key, NONCE_LEN, SALT_LEN};
 use crate::records::{self, Change, Vault};
-use crate::storage::{self, MAX_DOC_SIZE, ManifestEntry, StorageError, VolumeStore};
+use crate::storage::{self, MAX_DOC_SIZE, StorageError, VolumeStore};
 use crate::types::TypeLists;
 
 // The vault is split by responsibility. Each submodule may add its own `impl OpenVault`
@@ -54,22 +54,17 @@ mod merge_from; // "update this vault from another vault"
 mod paths; // virtual paths + untrusted-path safety checks
 mod redundancy; // mirror + .bak generations of the vault file
 mod rekey; // password change: staged re-encryption + crash recovery
-mod tree; // whole-vault export / import
 mod upgrade; // safety copy before a new release first writes a vault
 mod vault_file; // reading, decrypting and writing vault.pmv
 
-pub use backup::*;
 pub use compact::*;
 pub use fsutil::*;
 pub use paths::*;
 pub use upgrade::*;
-pub use vault_file::*;
+use backup::*;
 use redundancy::*;
 use rekey::*;
-
-/// A decrypted document returned to the CLI: its manifest metadata plus its
-/// plaintext bytes (which wipe on drop).
-pub type DecryptedDoc = (ManifestEntry, Zeroizing<Vec<u8>>);
+use vault_file::*;
 
 const MAGIC: &[u8; 8] = b"PMVAULT\0";
 const FORMAT_VERSION: u8 = 4;
@@ -80,11 +75,6 @@ const HEADER_LEN: usize = 61;
 const MAX_VAULT_SIZE: u64 = 256 * 1024 * 1024;
 /// Fixed vault-file name inside the user's directory.
 const VAULT_FILE: &str = "vault.pmv";
-/// Sidecar file in an export-tree mirror's `manifest/` dir recording the authoritative
-/// partition count, so `import_tree` can fail closed against a TAIL-truncated mirror
-/// (audit R4-3). Distinct from the `manifest.<N>.json` names, so it never trips the
-/// contiguity scan. A mirror without it (legacy/hand-built) keeps the middle-gap-only guard.
-const MIRROR_PARTITIONS_FILE: &str = "partitions";
 /// Staging directory used during a password-change re-encryption.
 const REKEY_DIR: &str = ".rekey";
 const REKEY_READY: &str = "READY";
@@ -95,16 +85,15 @@ const LOCK_FILE: &str = "vaultis.lock";
 /// `vault.pmv` generations retained. Each generation is a small encrypted copy, so a
 /// few is plenty; this caps disk use and lingering old-secret copies.
 const MAX_REDUNDANCY: u32 = 10;
-/// Sane bounds for `volume_max_size` adopted from an UNTRUSTED import mirror
-/// (`import_tree`): a floor so a tiny value can't fragment the store into a huge
-/// number of partitions, and a generous ceiling that still rejects absurd values.
+/// Bounds for `volume_max_size`: a floor so a tiny value can't fragment the store into a
+/// huge number of partitions, and a generous ceiling that still rejects absurd values.
 const MIN_VOLUME_MAX_SIZE: u64 = 64 * 1024; // 64 KiB
 const MAX_VOLUME_MAX_SIZE: u64 = 64 * 1024 * 1024 * 1024; // 64 GiB
 
-// Sanity bounds for KDF parameters now live on `KdfParams` (crypto.rs) as
+// Sanity bounds for KDF parameters live on `KdfParams` (crypto.rs) as
 // `KdfParams::validate()`, so the read path (Header::parse, a pre-derivation DoS
-// guard) and the write paths (create/import_tree) share one definition and can
-// never disagree (which would let a vault be written that can never be reopened).
+// guard) and the write path (create) share one definition and can never disagree
+// (which would let a vault be written that can never be reopened).
 
 #[derive(Error, Debug)]
 pub enum VaultError {
@@ -132,8 +121,6 @@ pub enum VaultError {
     ReadOnly,
     #[error("another writable session already has this vault open (close it, or open read-only)")]
     Locked,
-    #[error("no such partition: {0}")]
-    NoSuchPartition(u32),
     /// A writable open of a vault last written by a NEWER vaultis than this one. Writing
     /// it with older code could drop or mangle what that release stored, so only a
     /// read-only open is allowed (see `vault/upgrade.rs`).
@@ -623,15 +610,15 @@ impl OpenVault {
         self.vault.settings.volume_max_size
     }
 
-    /// Set the per-partition volume-size cap (bytes, clamped to the same
-    /// [MIN_VOLUME_MAX_SIZE, MAX_VOLUME_MAX_SIZE] window as import_tree). Updates the
+    /// Set the per-partition volume-size cap (bytes, clamped to the
+    /// [MIN_VOLUME_MAX_SIZE, MAX_VOLUME_MAX_SIZE] window). Updates the
     /// saved settings and the live store so the change governs **future** placement this
     /// session, then persists. Existing partitions are untouched.
     pub fn set_volume_max_size(&mut self, bytes: u64) -> Result<(), VaultError> {
         if self.read_only {
             return Err(VaultError::ReadOnly);
         }
-        // Clamp to the same bounds import_tree uses (single source of truth): a sub-64-KiB cap
+        // Clamp to the shared bounds: a sub-64-KiB cap
         // would put nearly every new document in its own partition (vol.N/manifest.N + fsync +
         // dir-sync per doc) — self-inflicted disk/inode/IO amplification — and an absurd ceiling
         // is likewise rejected. A floor of 1 (the old value) did NOT prevent this fragmentation.

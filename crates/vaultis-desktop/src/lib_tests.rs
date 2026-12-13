@@ -11,7 +11,7 @@
 //! — never part of a shipped binary.
 
 use super::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 // Hermetic prefs round-trip via the path-parametrized helpers (never touches the
 // real `~/.config` prefs). Uses a nanosecond-tagged temp dir for isolation.
@@ -212,8 +212,7 @@ fn a_foreign_vaults_prefs_cannot_choose_where_cleartext_exports_go() {
 fn checked_export_dir_refuses_unset_and_anything_inside_the_vault_folder() {
     // A per-tab CSV holds every account and portal password in the CLEAR, and a document
     // export is the decrypted file. Either one written INSIDE the vault folder is swept
-    // into the user's next backup or folder sync of that vault. The CLI has refused this
-    // since the extract/export-tree guards; this is the check the GUI uses.
+    // into the user's next backup or folder sync of that vault.
     let dir = tmp_prefs_dir();
     let vault_dir = dir.join("myvault");
     std::fs::create_dir_all(&vault_dir).unwrap();
@@ -372,4 +371,155 @@ fn clipboard_tick_decision_obeys_deadline_and_preserves_unseen_status() {
     // Deadline reached but an important status is showing → wipe, but DON'T clobber it
     // (the core rule: a "Save failed: …" the user hasn't seen must survive the auto-clear).
     assert_eq!(clipboard_tick_decision(Some(now), now, "Save failed: disk full"), Some(None));
+}
+
+#[test]
+fn dest_inside_flags_self_and_children_allows_siblings() {
+    let nanos =
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let vault_dir = std::env::temp_dir().join(format!("pmdi-{nanos}"));
+    std::fs::create_dir_all(&vault_dir).unwrap();
+    // The vault dir itself, and an existing child, are "inside".
+    assert!(dest_inside(&vault_dir, &vault_dir));
+    let child = vault_dir.join("volume");
+    std::fs::create_dir_all(&child).unwrap();
+    assert!(dest_inside(&vault_dir, &child));
+    // A not-yet-existing absolute child is still caught (lexical fallback).
+    assert!(dest_inside(&vault_dir, &vault_dir.join("backups")));
+    // A sibling directory outside the vault is allowed.
+    let sibling = vault_dir.parent().unwrap().join(format!("pmdi-out-{nanos}"));
+    assert!(!dest_inside(&vault_dir, &sibling));
+    let _ = std::fs::remove_dir_all(&vault_dir);
+}
+
+#[test]
+fn dest_inside_catches_dot_slash_relative_child() {
+    // Regression: the lexical fallback used a raw component-wise starts_with that
+    // missed a leading "./", wrongly allowing a backup INSIDE the vault tree.
+    // These names don't exist, so canonicalize() fails and the lexical path runs.
+    let vault = Path::new("pmrel-vault-zzz");
+    assert!(dest_inside(vault, Path::new("./pmrel-vault-zzz/inside")));
+    assert!(dest_inside(vault, Path::new("pmrel-vault-zzz/inside")));
+    // A genuinely separate relative dir is still allowed.
+    assert!(!dest_inside(vault, Path::new("pmrel-other-zzz")));
+}
+
+#[test]
+#[cfg(unix)]
+fn dest_inside_resolves_a_symlinked_dest_via_canonical() {
+    // A dest that is a SYMLINK pointing into the vault dir must be detected as
+    // inside — the canonical-both arm resolves it; a purely lexical check would
+    // miss it. (Kills the deletion of the `(Some(v), Some(d))` arm in dest_inside.)
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let vault = std::env::temp_dir().join(format!("pmdi-sym-{nanos}"));
+    std::fs::create_dir_all(vault.join("sub")).unwrap();
+    let link = std::env::temp_dir().join(format!("pmdi-symlink-{nanos}"));
+    std::os::unix::fs::symlink(vault.join("sub"), &link).unwrap();
+    assert!(dest_inside(&vault, &link), "a symlink into the vault resolves to inside");
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir_all(&vault);
+}
+
+#[test]
+#[cfg(unix)]
+fn dest_inside_sees_through_a_symlinked_parent_of_a_dest_that_does_not_exist_yet() {
+    // The realistic shape, and the one that used to slip through: the destination
+    // has NOT been created yet (it is a fresh export/backup dir), and it is named
+    // through a symlink that points into the vault directory.
+    //
+    // With no destination to canonicalize, the old code fell back to comparing the
+    // paths as TEXT, which cannot see a symlink — so it answered "outside" and
+    // an export wrote cleartext inside the live vault directory, next to vault.pmv.
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let vault = std::env::temp_dir().join(format!("pmdi-symparent-{nanos}"));
+    std::fs::create_dir_all(&vault).unwrap();
+
+    // `link` -> the vault dir itself. `link/plaintext` does not exist.
+    let link = std::env::temp_dir().join(format!("pmdi-symparentlink-{nanos}"));
+    std::os::unix::fs::symlink(&vault, &link).unwrap();
+    let dest = link.join("plaintext");
+    assert!(!dest.exists(), "the destination must NOT exist — that is the whole case");
+
+    assert!(
+        dest_inside(&vault, &dest),
+        "a not-yet-created destination reached through a symlinked parent resolves \
+         INSIDE the vault and must be refused"
+    );
+
+    // Control: the same shape pointing somewhere else must still be allowed, so the
+    // guard is not simply rejecting everything.
+    let outside = std::env::temp_dir().join(format!("pmdi-symparent-out-{nanos}"));
+    std::fs::create_dir_all(&outside).unwrap();
+    let outlink = std::env::temp_dir().join(format!("pmdi-symparent-outlink-{nanos}"));
+    std::os::unix::fs::symlink(&outside, &outlink).unwrap();
+    assert!(
+        !dest_inside(&vault, &outlink.join("plaintext")),
+        "control: a symlinked parent pointing OUTSIDE the vault stays allowed"
+    );
+
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_file(&outlink);
+    let _ = std::fs::remove_dir_all(&vault);
+    let _ = std::fs::remove_dir_all(&outside);
+}
+
+fn kdf(mib: Option<&str>, t_cost: Option<&str>) -> (KdfParams, Option<String>) {
+    KdfRequest { mib: mib.map(String::from), t_cost: t_cost.map(String::from) }.resolve()
+}
+
+use vaultis_core::crypto::KdfParams;
+
+#[test]
+fn kdf_request_with_nothing_set_is_the_default_and_says_nothing() {
+    assert_eq!(kdf(None, None), (KdfParams::default(), None));
+    // The default spelled out is still the default, and calling it "non-default" would be
+    // untrue.
+    let d = KdfParams::default();
+    assert_eq!(kdf(Some(&(d.m_cost / 1024).to_string()), Some(&d.t_cost.to_string())), (d, None));
+}
+
+#[test]
+fn kdf_request_in_range_is_used_and_announced() {
+    let (p, note) = kdf(Some(" 256 "), Some("4"));
+    assert_eq!(p, KdfParams { m_cost: 256 * 1024, t_cost: 4, p_cost: KdfParams::default().p_cost });
+    let note = note.expect("a non-default cost is announced");
+    assert!(note.contains("non-default KDF cost (256 MiB, 4 passes)"), "{note}");
+
+    // Either variable alone overrides only its own half.
+    let (p, _) = kdf(Some("8"), None);
+    assert_eq!((p.m_cost, p.t_cost), (8 * 1024, KdfParams::default().t_cost));
+    let (p, _) = kdf(None, Some("16"));
+    assert_eq!((p.m_cost, p.t_cost), (KdfParams::default().m_cost, 16));
+}
+
+#[test]
+fn kdf_request_out_of_range_falls_back_to_the_default_and_says_so() {
+    for (mib, t, shown) in [
+        (Some("513"), None, "513 MiB"),
+        (None, Some("17"), "17 passes"),
+        (Some("0"), None, "0 MiB"),
+        // Saturates instead of wrapping into a weak cost, then fails the bound.
+        (Some("4294967295"), None, "MiB"),
+    ] {
+        let (p, note) = kdf(mib, t);
+        assert_eq!(p, KdfParams::default(), "{mib:?} {t:?}");
+        let note = note.expect("a rejected cost is reported");
+        assert!(note.contains("outside the accepted range") && note.contains(shown), "{note}");
+        assert!(note.contains("using the default (64 MiB, 3 passes)"), "{note}");
+    }
+}
+
+#[test]
+fn kdf_request_not_a_number_is_reported_and_ignored() {
+    let (p, note) = kdf(Some("lots"), None);
+    assert_eq!(p, KdfParams::default());
+    let note = note.expect("an unparseable value is reported");
+    assert!(note.contains(r#"VAULTIS_KDF_MCOST_MIB="lots" is not a number; using 64."#), "{note}");
+    assert!(!note.contains("non-default"), "falling back lands on the default: {note}");
+
+    // One bad half does not discard the good one, and both get said.
+    let (p, note) = kdf(Some("8"), Some("x"));
+    assert_eq!((p.m_cost, p.t_cost), (8 * 1024, KdfParams::default().t_cost));
+    let note = note.unwrap();
+    assert!(note.contains(r#"VAULTIS_KDF_TCOST="x" is not a number"#) && note.contains("non-default"), "{note}");
 }

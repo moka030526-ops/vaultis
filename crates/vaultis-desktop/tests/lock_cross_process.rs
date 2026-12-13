@@ -3,13 +3,13 @@
 //! The core's `single_writer_lock_blocks_second_writable_open` takes the second lock via
 //! a different fd in ONE process, but `fs::File::try_lock` is per-open-file-description,
 //! so genuine inter-process semantics can differ from same-process behaviour. Here a REAL
-//! second process holds the writable lock (via the hidden `__holdlock` subcommand) while
+//! second process holds the writable lock (`vaultis-testkit holdlock`) while
 //! this process asserts that a writable open fails fast with `Locked`, a read-only open
 //! still succeeds, and the lock is released when that process exits. A corrupted vault
 //! from a missed cross-process lock would be catastrophic, so prove the real threat model.
 //!
-//! Compiled only with the `fault-injection` feature (which builds `__holdlock` into the
-//! spawned binary), alongside the other subprocess tests:
+//! Compiled only with the `fault-injection` feature (which builds `vaultis-testkit`),
+//! alongside the other subprocess tests:
 //!     cargo test -p vaultis --features vaultis/fault-injection --test lock_cross_process
 #![cfg(feature = "fault-injection")]
 
@@ -22,7 +22,7 @@ use vaultis::crypto::KdfParams;
 use vaultis::vault::{OpenVault, VaultError};
 
 fn bin() -> &'static str {
-    env!("CARGO_BIN_EXE_vaultis")
+    env!("CARGO_BIN_EXE_vaultis-testkit")
 }
 
 fn tmp_dir(tag: &str) -> PathBuf {
@@ -41,7 +41,7 @@ fn vault_pmv(dir: &Path) -> PathBuf {
 #[test]
 fn a_second_process_holding_the_writer_lock_blocks_a_writable_open() {
     let dir = tmp_dir("xproc");
-    // Create the vault (fast KDF) with the fixed a/b passwords `__holdlock` uses, then drop
+    // Create the vault (fast KDF) with the fixed a/b passwords `holdlock` uses, then drop
     // it so its own writer lock is released before the child takes it.
     {
         let params = KdfParams { m_cost: 256, t_cost: 1, p_cost: 1 };
@@ -51,11 +51,11 @@ fn a_second_process_holding_the_writer_lock_blocks_a_writable_open() {
     // Spawn a REAL second process that opens the vault --write and holds the lock until we
     // close its stdin.
     let mut child = Command::new(bin())
-        .args(["__holdlock", dir.to_str().unwrap()])
+        .args(["holdlock", dir.to_str().unwrap()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .expect("spawn __holdlock");
+        .expect("spawn holdlock");
 
     // Wait until the child confirms it actually holds the lock.
     let mut reader = BufReader::new(child.stdout.take().unwrap());

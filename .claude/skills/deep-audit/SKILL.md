@@ -203,8 +203,8 @@ they share, which is precisely the property being exploited to look.
 for different reasons:
 
 ```bash
-cargo build --release -p vaultis --bins && sha256sum target/release/vaultis{,-gui}
-cargo clean --release && cargo build --release -p vaultis --bins && sha256sum target/release/vaultis{,-gui}
+cargo build --release -p vaultis --bins && sha256sum target/release/vaultis-gui
+cargo clean --release && cargo build --release -p vaultis --bins && sha256sum target/release/vaultis-gui
 # then build a `git archive` of HEAD at a DIFFERENT path and compare again
 ```
 
@@ -218,7 +218,7 @@ published source.
 No Windows host here, so the ELF side is what can be checked locally:
 
 ```bash
-readelf -hlWd target/release/vaultis   # PIE (Type: DYN), GNU_RELRO, BIND_NOW, GNU_STACK not RWE
+readelf -hlWd target/release/vaultis-gui   # PIE (Type: DYN), GNU_RELRO, BIND_NOW, GNU_STACK not RWE
 ```
 
 Want: PIE yes, full RELRO (`GNU_RELRO` **and** `BIND_NOW`), non-executable stack. Stack

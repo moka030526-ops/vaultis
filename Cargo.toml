@@ -1,6 +1,6 @@
 # Virtual workspace root. The single `vaultis` package was split into:
 #   crates/vaultis-core    — headless, audited vault core (no UI/OS deps)
-#   crates/vaultis-desktop — the CLI + ratatui TUI + egui GUI binaries
+#   crates/vaultis-desktop — the egui desktop app
 #   crates/vaultis-ffi     — UniFFI wrapper for the Android/iOS apps (added later)
 # The `fuzz/` crate is its own (detached) workspace and links vaultis-core directly.
 [workspace]

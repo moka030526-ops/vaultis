@@ -92,7 +92,7 @@ different code:
 cargo test --workspace --all-targets                                   # default features
 cargo test --workspace --release                                       # overflow-checks on, stripped
 cargo test -p vaultis-core -p vaultis --features vaultis/fault-injection
-cargo test -p vaultis-core --no-default-features                       # the mobile/musl feature set
+cargo test -p vaultis-core --no-default-features                       # the mobile feature set
 ```
 
 The feature-gated lock tests are a pair and must both be exercised:
@@ -200,8 +200,8 @@ the honest bottom line. If nothing was found, say that; do not pad.
 
 Add the packaging surface, which the test suite does not cover:
 
-- The release zip's contents and layout, its SHA-256, and that both exes are the
-  expected subsystem (console vs GUI) with no unexpected DLL imports.
+- The release zip's contents and layout, its SHA-256, and that `vaultis-gui.exe` is a
+  GUI-subsystem exe with no unexpected DLL imports and no retired `vaultis.exe` beside it.
 - `get_vaultis.bat`'s download path: it must refuse an asset with no `.sha256`, and must
   not install one whose hash does not match.
 - The Windows Sandbox kit in `scripts/windows-setup-tests/` for the real install.

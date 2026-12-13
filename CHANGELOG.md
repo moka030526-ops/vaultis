@@ -14,7 +14,7 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ### Added
 
-- **Compact the vault from the app.** Configuration → *Compact the vault*, in edit mode,
+- **Compact the vault from the app.** Config → *Compact the vault*, in edit mode,
   removes the leftover encrypted blocks that replaced and deleted documents leave in the
   archive, and trims edit history, all of it or everything before a date. Both used to
   need the command-line tool. They matter for privacy as well as size: a leftover block
@@ -38,13 +38,37 @@ The full, per-finding security write-up for the hardening work below lives in
   category lists each exist once now instead of in two or three copies. Comments that
   explained Rust syntax to non-Rust readers are gone; comments that explain the vault's
   own design remain.
+- **A non-default key-derivation cost is reported in the app.** With
+  `VAULTIS_KDF_MCOST_MIB` / `VAULTIS_KDF_TCOST` set, creating a vault says in the status
+  line which cost it used, or why it fell back to the default. Before, only a terminal
+  showed this, so on Windows nobody saw it.
+- **`cargo run` starts the app.** The crash and lock tests now drive a small test-only
+  program, `vaultis-testkit`, which only a `fault-injection` build contains.
 
 ### Removed
 
-- **The `migrate-doc-paths` command.** It converted vaults made before 0.1.0 to the
-  owner-first document paths every release has written since, and was built to be
-  deleted once none was left. Its `--dry-run` and `--no-backup` options remain on
-  `compact`, and `--dry-run` on `update-from`.
+- **The command-line program, `vaultis` (`vaultis.exe` on Windows).** The app is now the
+  only program, and what the command line did is in it or replaced:
+  - `backup`: Config → *Backup*, or copy the vault folder with any file-copy tool while
+    the app is not open in edit mode. No passwords are needed, and the in-app Help shows
+    how to schedule it.
+  - `update-from`: Config → *Update from another vault*, with its preview.
+  - `compact`: Config → *Compact the vault* (above).
+  - `decrypt`, `manifest` and `extract`: each tab's CSV export, and each document's
+    export.
+  - `export-tree` and `import-tree`, the plaintext round trip, are gone: nothing writes
+    the whole vault to disk in the clear any more. To move to a fresh vault, or to a
+    different key-derivation cost, create the new vault and use *Update from another
+    vault*. Every record comes over with its history, and every attached document; the
+    old vault's settings and audit log stay behind.
+  - `migrate-doc-paths`, which converted vaults made before 0.1.0, is gone with the rest.
+
+  Upgrading on Windows with `get_vaultis.bat` removes the old `vaultis.exe` (it is kept
+  in `previous\` with the rest of the version being replaced), and the release now
+  carries `vaultis-version.txt`, which the installer uses to label `previous\`. The Mac
+  app no longer contains `Contents/MacOS/vaultis`.
+- **The fully static Linux build** (musl, `--no-default-features`). It was command-line
+  only.
 
 ### Fixed
 

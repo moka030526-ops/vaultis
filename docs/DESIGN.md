@@ -45,7 +45,7 @@ Each numbered requirement from the brief maps to a concrete design element.
 | 7 | Highest encryption level | Argon2id KDF + XChaCha20-Poly1305 AEAD, per-blob (§5) |
 | 8 | Encrypted JSON | JSON vault + JSON manifests, all AEAD-encrypted on disk (§6) |
 | 9 | Two passwords, set sequentially | Chained Argon2id derivation (§5.2) |
-| 10 | Intuitive interface | An egui graphical front-end over one API, plus CLI subcommands for bulk jobs (§7) |
+| 10 | Intuitive interface | An egui graphical front-end over one API (§7) |
 | 11 | File identifiable | `PMVAULT\0` magic + self-describing header; fixed directory layout (§6) |
 | 12 | Random password generator | `password.rs`, bias-free rejection sampling over the OS CSPRNG (§5, §7) |
 | 13 | Simple to review | Small modules, no `unsafe` (crate-wide `#![forbid]`), commented, unit/property/fuzz/mutation-tested |
@@ -62,12 +62,12 @@ Each numbered requirement from the brief maps to a concrete design element.
   through a safe wrapper, see below). `zeroize` integrates cleanly for wiping
   secrets on drop.
 - **Interface:** an [`egui`/`eframe`](https://crates.io/crates/eframe) graphical
-  UI (`gui.rs` and its `gui/` modules) over the vault API, plus command-line
-  subcommands for bulk jobs (backup, export, import, compact, update-from). Neither uses
-  a browser, Electron, or the network. Keeping all crypto and storage behind one
-  `OpenVault` API means the (larger, less-audited) UI code is *not* security-critical
-  and can't reach around the core. (A ratatui terminal UI, `--tui`, existed until
-  0.5.0 and was removed because the GUI already covered everything it did.)
+  UI (`gui.rs` and its `gui/` modules) over the vault API. It uses no browser,
+  Electron, or network. Keeping all crypto and storage behind one `OpenVault` API means
+  the (larger, less-audited) UI code is *not* security-critical and can't reach around
+  the core. (A ratatui terminal UI, `--tui`, existed until 0.5.0, and a command-line
+  program, `vaultis`, until 0.7.0; both were removed because the app covers what they
+  did.)
 - **KDF:** `argon2` (Argon2id) — the current best-practice memory-hard password
   hash (PHC winner, OWASP-recommended). Memory-hardness is what makes offline
   guessing expensive on GPUs/ASICs. Chosen over PBKDF2/bcrypt for that reason.
@@ -82,9 +82,8 @@ Each numbered requirement from the brief maps to a concrete design element.
   pulled in), for copying a password without displaying it; auto-cleared (§7.1).
 - **Randomness:** `getrandom` (the OS CSPRNG) for salts, nonces, ids, and the
   password generator — no userspace PRNG to seed or mis-seed.
-- **Serialization:** `serde` + `serde_json`. JSON keeps the plaintext
-  human-inspectable (it round-trips through `export-tree`, §6.3) and the parser is
-  mature and fuzzed upstream.
+- **Serialization:** `serde` + `serde_json`. JSON keeps the plaintext format
+  human-readable, and the parser is mature and fuzzed upstream.
 - **Secret hygiene:** `zeroize` to wipe keys and decrypted buffers on drop;
   `region` to memory-lock (`mlock`/`VirtualLock`) the derived key's pages so they
   are not paged to swap (best-effort, §9.6).
@@ -349,7 +348,7 @@ Putting §5.1–§5.3 together, this is exactly what happens to your data.
 1. Parse and range-check the header (reject absurd Argon2 params before doing any
    memory-hard work — a DoS guard). The bounds live in `KdfParams::validate()`
    (m_cost ≤ 512 MiB, t_cost ≤ 16, p_cost ≤ 16) and are enforced on BOTH this read
-   path AND the write paths (`create`/`import_tree`), so the two can never disagree
+   path AND the write path (`create`), so the two can never disagree
    and write a vault that is then unopenable. The ceiling is set below "OOM the
    process" so a tampered header is a clean error, not a kill — important because the
    params must be used to derive the key *before* the AEAD tag can reject them (F-11).
@@ -493,7 +492,7 @@ mypath/vault.pmv          encrypted JSON vault (header + AEAD ciphertext)
 mypath/manifest/manifest.<N>  encrypted per-partition document index
 mypath/volume/vol.<N>         append-only, per-blob-encrypted document frames
 mypath/vaultis.lock          single-writer advisory lock (empty; writable opens only)
-mypath/last_update_<UTC>      non-secret change marker (exactly one; see §6.3) — NOT vault content
+mypath/last_update_<UTC>      non-secret change marker (exactly one; see §6.2) — NOT vault content
 ```
 
 ### 6.1 `vault.pmv`
@@ -571,72 +570,26 @@ offset  len  field
 > vault AAD; manifests and volume frames each bind `vault_id ‖ partition` in their
 > own AAD.
 
-### 6.3 Plaintext mirror — full decrypt / import round-trip
+### 6.3 No plaintext round trip
 
-Two CLI commands form a **lossless round-trip** between the encrypted vault and a
-fully-decrypted directory that *mirrors its structure* (distinct from `extract`,
-which writes a human-readable virtual tree and is one-way):
+Through 0.7.0 the command-line program could decrypt the whole vault into a plaintext
+mirror directory (`export-tree`) and build a new vault from one (`import-tree`). Both
+went with the command-line program, so nothing writes the whole vault to disk in the
+clear any more. What they were used for is covered without it:
 
-```
-vaultis export-tree [DIR] OUTDIR    # decrypt the whole vault into a plaintext mirror
-vaultis import-tree  SRCDIR [DIR]   # build a NEW encrypted vault from a mirror
-```
-
-**Mirror layout** (everything decrypted, names mirroring the encrypted tree):
-
-```text
-OUTDIR/vault.json                 # the decrypted Vault (records, categories,
-                                  #   settings, audit, id, version, generation)
-OUTDIR/manifest/manifest.<N>.json # the decrypted manifest of partition N
-                                  #   (entries: {id, path, size, uploaded_at, ...})
-OUTDIR/volume/vol.<N>/<id>        # each document's raw decrypted bytes, by id,
-                                  #   grouped by the partition it lived in — the
-                                  #   CANONICAL round-trip source import-tree reads
-OUTDIR/documents/<virtual/path>   # the SAME documents recreated in their human-
-                                  #   browsable folder tree (like `extract`; duplicate
-                                  #   virtual paths get a `_N` suffix). VIEW-ONLY.
-OUTDIR/csv/<tab>.csv              # a CSV export of every record tab
-```
-
-`export-tree` decrypts the vault once (one Argon2 derivation), then walks every
-partition writing the id-keyed blob, its human-tree copy, and the manifest; finally
-it writes a CSV per record tab. It refuses a half-committed rekey (`RekeyPending`)
-so the mirror is always self-consistent.
-
-The id-keyed `volume/vol.<N>/<id>` layout is what `import-tree` reads, because two
-documents may legitimately share a virtual path (the round-trip test stores several
-at one path) — so the human `documents/` tree, which de-dups colliding paths with a
-`_N` suffix, is for browsing only and is **not** the round-trip source. The CSVs are
-likewise informational. Both reuse the hardened export sanitizers (`doc_tree_relpath`,
-the symlink-rejecting directory creation) so a crafted/reused OUTDIR can't redirect a
-write outside it.
-
-`import-tree` reverses it: read `vault.json` (preserving the records, categories,
-settings, and vault `id`), then re-encrypt every document from the mirror — using
-its manifest entry for the virtual `path`/`uploaded_at` and the `vol.<N>/<id>`
-bytes for content — into a brand-new encrypted vault under **two new passwords**
-(fresh salt, fresh per-blob nonces). Documents are re-placed by the current
-`volume_max_size`, so the imported partition layout reflects the imported
-`settings`, not necessarily the source's. It refuses to overwrite an existing
-vault.
-
-**No duplicated crypto.** Both commands are thin orchestration over the same
-primitives used everywhere else: `export-tree` reuses the decrypt path and the
-`VolumeStore` read accessors; `import-tree` reuses `VolumeStore::open` +
-`put` (the exact per-blob re-encryption a password change already performs) +
-the atomic vault writer, then hands back a normal `OpenVault` via the standard
-open path (which re-validates and runs the referenced⊆stored consistency check).
-
-**Uses.** Disaster recovery and migration (rotate to a clean vault, or move to a
-new machine, via a human-inspectable intermediate), format introspection, and
-re-keying by full rebuild. Because the mirror is **plaintext on disk**, it
-carries the same warning as `decrypt`/`extract`: write it only to encrypted or
-ephemeral storage and delete it promptly (§9.10, §9.17).
+- **Moving to a fresh vault, or to a different KDF cost.** Create the new vault (with
+  `VAULTIS_KDF_MCOST_MIB` / `VAULTIS_KDF_TCOST` set, for a new cost) and pull
+  everything across with *Update from another vault* (§6.4). Every record comes over
+  with its history, and every document it references, re-encrypted under the new
+  vault's keys. The old vault's settings, audit log, and categories no record uses
+  stay behind.
+- **Getting data out.** Each tab's CSV export and each document's export (§7, §9.10,
+  §9.17).
 
 ### 6.4 Cross-vault merge — "update from another vault"
 
-`update-from` (CLI `vaultis update-from OTHER [DIR]`; GUI Config → *Update from another
-vault…*) pulls changes from a SECOND vault into the current one.
+*Update from another vault* (Config → *Update from another vault…*) pulls changes from a
+SECOND vault into the current one.
 It is implemented by `vaultis-core::merge` (the plan/report types + the pure, `Record`-
 generic diff helpers `collection_changes`/`merge_records`) plus `OpenVault::plan_merge_from`
 (preview, read-only) and `OpenVault::apply_merge_from` (commit, requires `--write`).
@@ -705,8 +658,8 @@ cancel/apply.
 
 The app's interactive front-end drives the `OpenVault` API through a fixed screen shape
 (Auth → browse → edit, plus a Config screen), so every line of crypto, storage, and
-data-model logic stays UI-independent — the same code the CLI subcommands and the mobile
-FFI use. Changing the front-end touches no security-critical code.
+data-model logic stays UI-independent — the same code the mobile FFI uses. Changing the
+front-end touches no security-critical code.
 
 - **Graphical (`gui.rs` and its `gui/` modules)** — `egui`/`eframe`, immediate-mode,
   on-screen buttons and tabs. Needs a desktop (X11/Wayland). Each screen's content
@@ -715,9 +668,6 @@ FFI use. Changing the front-end touches no security-critical code.
   scroll areas, so a window smaller than the content shows **vertical + horizontal
   scrollbars** instead of clipping — the fixed top bar and bottom status line stay
   put, and scrollbars appear only on genuine overflow.
-
-A build without the `gui` feature (the static musl build) has no interactive UI at all:
-it is CLI-only and refuses an interactive launch with an explanation.
 
 The desktop front-end presents the estate vault as **ten tabs**, laid out in two
 rows — nine record-type tabs (URGENT, Instructions, Trust & Will, Assets &
@@ -895,10 +845,10 @@ include URGENT.) The four screens are:
    and `prefs.json` paths.
 
    The export directory is additionally required to be **outside the vault folder**
-   (`checked_export_dir`, shared by both front-ends): cleartext written next to `vault.pmv`
-   is swept up by the user's next backup or folder sync of that vault. This is the same rule
-   the CLI's `extract` / `export-tree` / `compact --backup-dest` enforce, and it resolves
-   symlinks, so an export directory that merely *looks* external is still caught.
+   (`checked_export_dir`): cleartext written next to `vault.pmv` is swept up by the user's
+   next backup or folder sync of that vault. Compaction's pre-backup destination is held to
+   the same rule (`dest_inside`, §13.2.5), and it resolves symlinks, so a directory that
+   merely *looks* external is still caught.
 
 Read-only is the default and is enforced in the core (§4.4), with the UIs hiding
 write controls and showing a read-only badge.
@@ -971,9 +921,8 @@ trustworthy *while the vault is unlocked* (host compromise is out of scope, belo
   format protects confidentiality/integrity, not availability.
 - **Shoulder-surfing / screen capture** of revealed passwords.
 - **Rubber-hose / coercion.** Both passwords can be extracted from the user.
-- **Plaintext the user exports.** `decrypt`/`extract`/`export-tree` deliberately
-  write secrets in the clear; protecting that output is the user's job (§9.10,
-  §9.17).
+- **Plaintext the user exports.** The CSV and document exports deliberately write
+  secrets in the clear; protecting that output is the user's job (§9.10, §9.17).
 
 ### 8.1 Mobile viewer and the FFI boundary
 
@@ -1043,7 +992,7 @@ Secrets are zeroized on drop throughout: the derived keys and the intermediate
 KDF key (`crypto.rs`), the decrypted plaintext buffers (`Zeroizing`), the whole
 decrypted data model (records/`Change`/`Vault` are `ZeroizeOnDrop`, and the
 in-memory document archive holds `Zeroizing` bytes), and the password-input
-buffers in the GUI and CLI.
+buffers in the GUI.
 
 **Swap mitigation.** The derived encryption key — the highest-value secret, since
 it decrypts the whole vault — is held in heap pages that are **memory-locked**
@@ -1093,14 +1042,14 @@ explicitly hardened by the app. On a shared Windows machine with a permissive
 parent ACL, the file could be more exposed than on Linux. The encryption (both
 passwords required) remains the primary defense regardless of platform.
 
-### 9.10 The CLI `decrypt` prints all secrets in plaintext
-`vaultis decrypt [VAULT]` writes the entire decrypted vault as JSON to stdout,
-including every password (and the password history). This is intentional — it is
-an export/recovery escape hatch — but it means secrets can land in your terminal
-scrollback, shell history (if redirected), or a file. The command prompts for
-both passwords (read without echo on a TTY) and never modifies the vault file.
-Treat its output as highly sensitive; pipe it somewhere safe rather than letting
-it sit on screen.
+### 9.10 CSV export writes every password on a tab in plaintext
+Each tab's **Export** writes every record on it to a CSV file — on the Accounts and Real
+Estate tabs, every password in the clear. This is intentional: it is the way to take the
+data out of vaultis without vaultis. The app says so in the status line after every
+export, and it refuses an export directory inside the vault folder (`checked_export_dir`,
+§7), where the next backup or folder sync would sweep the plaintext up. Past that,
+protecting the file is the user's job: keep it as safely as the passwords themselves,
+and delete it when done.
 
 ### 9.11 Crash mid-write does not corrupt the vault
 Saves are atomic: the new vault is written to a uniquely-named temp file,
@@ -1192,44 +1141,39 @@ disk full-disk-encrypted, and the vault closed when unattended.
 
 ### 9.15 Distributing the binary — integrity is the user's responsibility
 The build is reproducible from source, but the project does not ship a signed
-binary. The build produces **two** executables on Windows — `vaultis-gui.exe` (the
-windowed app end users run, §13.3) and `vaultis.exe` (the console/CLI build) — and
-recipients should verify whichever they run: publish a SHA-256 checksum alongside
-each (`sha256sum target/release/vaultis*` on Linux, `Get-FileHash` on Windows) and,
-ideally, **code-sign** the Windows `.exe`s with your own Authenticode certificate
-(`signtool sign /fd SHA256 /a vaultis-gui.exe`, and likewise `vaultis.exe`) so
-SmartScreen and AV trust them. Without that, a tampered download cannot be
-distinguished from a genuine one.
+binary. Recipients should verify the app before they run it: publish a SHA-256 checksum
+alongside it (`sha256sum target/release/vaultis-gui` on Linux, `Get-FileHash` on
+Windows) and, ideally, **code-sign** the Windows `vaultis-gui.exe` (a GUI-subsystem
+program, §13.3) with your own Authenticode certificate (`signtool sign /fd SHA256 /a
+vaultis-gui.exe`) so SmartScreen and AV trust it. Without that, a tampered download
+cannot be distinguished from a genuine one.
 
 ### 9.16 Concurrency is single-writer, best-effort for readers
 A writable open takes an OS advisory lock on `mypath/vaultis.lock` (via
 `File::try_lock`, released automatically when the process exits — no stale lock to
 clear), so a second writable instance fails fast with `VaultError::Locked`.
-Read-only opens and the CLI read facilities (`decrypt`/`manifest`/`extract`) do
-**not** take the lock — multiple readers are fine — but they are therefore **not
-isolated** from a writer running *concurrently in the same instant*: a backup or
-extract taken while another session is mid-write can observe a per-operation
-in-between state. The read paths and `backup` do refuse a half-committed password
-change (`RekeyPending`), and each individual write is atomic, so the exposure is a
-narrow same-moment race, not corruption. The intended model is single-user,
-single-active-session; don't back up or extract while actively editing in another
-window.
+Read-only opens do **not** take the lock — multiple readers are fine — but they are
+therefore **not isolated** from a writer running *concurrently in the same instant*: a
+document export taken while another session is mid-write can observe a per-operation
+in-between state. Each individual write is atomic, so the exposure is a narrow
+same-moment race, not corruption. A backup is the exception, because it copies the whole
+tree: `OpenVault::backup` holds the lock for the copy (a writable session already holds
+it; a read-only session takes it for the copy alone, and gets `Locked` while a writer is
+open), and it refuses a half-committed password change (`RekeyPending`). The intended
+model is single-user, single-active-session.
 
-The lock is compiled in behind the **`single-writer-lock`** Cargo feature (default-on
-for the desktop build, alongside the **`mlock`** key-page locking feature of §9.6).
-Both are switched **off** in the mobile FFI build, which is read-only and relies on the
-OS app sandbox instead (§8.1); a desktop build with `--no-default-features` likewise
-drops them, trading the writer-collision guard for portability.
+The lock is compiled in behind the **`single-writer-lock`** Cargo feature, a
+`vaultis-core` default alongside the **`mlock`** key-page locking feature of §9.6. The
+desktop app always has both. Both are switched **off** in the mobile FFI build, which
+depends on the core with `default-features = false`: it is read-only and relies on the
+OS app sandbox instead (§8.1).
 
-### 9.17 Plaintext export writes secrets to disk
-`export-tree` (§6.3) — like `decrypt` and `extract` — writes **unencrypted** data
-to disk: the full vault JSON (every password, in the clear), the document index,
-and every document's bytes. That is the whole point of the command, but it
-recreates exactly the exposure the vault exists to prevent. Treat any mirror as
-radioactive: write it only to an encrypted volume (LUKS/BitLocker/FileVault) or a
-tmpfs/ramdisk, re-encrypt it with `import-tree` promptly, and securely delete the
-plaintext when done. The mirror has no integrity binding once on disk — anyone who
-can edit it can change what `import-tree` will encrypt.
+### 9.17 Document export writes plaintext to disk
+Saving a document out of the vault writes its **decrypted** bytes into the export
+directory — the same directory rule as §9.10, and the same exposure the vault exists to
+prevent. That is the point of the export, so the protection is the user's: export only
+what is needed, onto an encrypted volume (LUKS/BitLocker/FileVault) if possible, and
+delete the copy when done. Nothing exports the whole vault at once (§6.3).
 
 ### 9.18 A password change does not re-encrypt existing backups
 
@@ -1322,10 +1266,11 @@ password) is in `PLAN.md` §7.
 The append-only volume never shrinks on its own: an update appends a new frame and
 drops the old manifest entry; a delete drops the entry. The old frames remain as
 **garbage** in `[0, end_offset)`. Separately, every record carries an append-only
-per-edit `history` log that grows monotonically. The CLI `compact` command reclaims
-both, individually or together (`vaultis compact [DIR] --volume --json …`):
+per-edit `history` log that grows monotonically. Config → *Compact the vault* (edit
+mode) reclaims both, individually or together:
 
-- **Volume compaction (`--volume`)** rewrites the document store keeping only the
+- **Volume compaction** (*Remove leftover document blocks*) rewrites the document
+  store keeping only the
   **live** blobs (those still referenced by a manifest entry), dropping every dead
   frame. It is implemented as a **same-key re-key**: it reuses the exact
   stage→`READY`→roll-forward machinery of a password change (§12.3), re-encrypting
@@ -1334,18 +1279,19 @@ both, individually or together (`vaultis compact [DIR] --volume --json …`):
   numbers are not stable across a compaction or rekey** (records reference document
   *ids*, never partitions, so this is invisible to the data model). The
   write-generation is bumped, exactly as a rekey does.
-- **History compaction (`--json`)** trims each record's `history`: either entries
-  older than a `--history-before YYYY-MM-DD` cutoff (UTC; entries on/after the date
-  are kept) or all of them (`--history-all`). The vault-level `audit` log is
+- **History compaction** (*Trim edit history*) trims each record's `history`: either
+  entries older than a `YYYY-MM-DD` cutoff (UTC; entries on/after the date are kept)
+  or all of them. The vault-level `audit` log is
   **always preserved**, and a `compacted` event is appended to it. JSON-only
   compaction needs no volume work — it is an in-memory trim followed by the normal
   atomic `vault.pmv` save.
 
 **Safety.** Compaction is power-loss-safe by construction (it reuses the rekey
 commit, §12.3) but it is **irreversible** — trimmed history and reclaimed bytes are
-gone. The command therefore **backs up the encrypted tree first** by default (to a
-sibling `<dir>-backups/` directory; `--backup DEST` overrides, `--no-backup` opts
-out), and offers `--dry-run` to report what would be reclaimed without writing.
+gone. The app therefore **backs up the encrypted tree first** by default (to the
+Backup destination, which must be outside the vault folder; unticking *Back up first*
+opts out), confirms before it starts, and offers *Preview* to report what would be
+reclaimed without writing.
 
 **Threat-model note.** A volume compaction can visibly shrink `vol.<N>` at rest,
 which signals to an at-rest observer that data was deleted — a filesystem-level
@@ -1354,10 +1300,6 @@ already-accepted at-rest limitations (§8, §9.12); it leaks *that* data was rem
 never *what*. Conversely, compaction **physically removes** the deleted-but-lingering
 frames, which closes the "delete a `manifest.<N>` to resurrect deletes" window
 (§9.12) for those frames.
-
-**CLI** gains directory-based decryption facilities: `decrypt` (vault JSON),
-`manifest [--part N]` (one or all manifests), and `extract [--part N]` (decrypt one
-or all volumes' documents). See `PLAN.md` §8.
 
 ## 12. Crash-safety and recovery (req. 15)
 
@@ -1603,14 +1545,14 @@ panic it or drive an out-of-bounds read or an unbounded allocation.
 loss of authenticated *data*: a damaged `vault.pmv`, a bit-rotted document frame,
 or a missing piece of the store. By default there is no parity/duplicate-block
 scheme for `vault.pmv` — it is a small file, and the intended redundancy is an
-ordinary external backup (`backup`, §11 / README), which is a full encrypted copy
+ordinary external backup (Config → Backup, or a copy of the folder; README), which is a full encrypted copy
 needing the same two passwords. An **opt-in** in-place redundancy for `vault.pmv`
 (a same-generation mirror plus retained prior generations) is available for the
 narrow at-rest bit-rot case — see §12.8 — but it too is a *complement* to backups,
 not a replacement. The write-generation counter shown at open lets a user *notice* a
 rollback to an older authentic state (§9.12) but is detection, not redundancy.
-Individual documents in an otherwise-healthy vault can also be salvaged one at a time
-with `export-document` / `extract` from any readable copy.
+Individual documents in an otherwise-healthy vault can also be salvaged one at a time,
+by exporting them from any readable copy.
 
 ### 12.8 Optional in-place redundancy for `vault.pmv`
 
@@ -1703,10 +1645,7 @@ folder) take every copy. (2) It leaves **more encrypted copies of old secrets** 
 disk for longer (the same privacy consideration as the per-record history feature,
 §9.4), which is why it is off by default and the depth is bounded. (3) A small amount
 of extra write and disk per save (the file is small, so negligible). Recovery from a
-*generation* is a deliberate, surfaced rollback, not silent. The CLI read-only paths
-(`decrypt`/`export`/`extract`) deliberately do **not** auto-fall-back — they fail
-loudly on a corrupt live file so automation never silently reads an older copy;
-recovery (and healing) happens through the interactive open.
+*generation* is a deliberate, surfaced rollback, not silent.
 
 ## 13. Single-instance guard and post-audit hardening
 
@@ -1809,17 +1748,15 @@ I/O and size-cap errors propagate instead of forcing a lossy scan.
 
 #### 13.2.4 Single-writer invariant for `import_tree` (extends §9.16)
 
-`import_tree` built the whole destination vault (volume + manifest writes, then
-`write_vault_file`) and only took the single-writer lock at the very end, via the
-final `OpenVault::open`. Its only guard against a concurrent build into the same
-fresh directory was a `dest.exists()` check — a TOCTOU. It now acquires
-`WriteLock` immediately after creating the directory and holds it for the entire
-build (released just before the final reopen re-acquires it), matching the
-lock-before-writing discipline of `create`/`open`.
+`import_tree` built the whole destination vault and only took the single-writer lock at
+the very end, behind a `dest.exists()` check — a TOCTOU against a concurrent build into
+the same fresh directory. It was fixed to take `WriteLock` right after creating the
+directory, the lock-before-writing discipline of `create`/`open`. `import_tree` went
+with the command-line program after 0.7.0 (§6.3); `create` keeps the discipline.
 
 #### 13.2.5 Backup-location guard (`dest_inside`, supports §11.1)
 
-The `compact` pre-backup must never be written inside the tree being rewritten.
+Compaction's pre-backup must never be written inside the tree being rewritten.
 When the destination does not yet exist (the normal case), `dest_inside` fell back
 to a raw component-wise `starts_with`, which a `./`-prefixed or otherwise
 equivalently-spelled path could evade (e.g. `./vault/inside` was not recognized as
@@ -1859,8 +1796,8 @@ writes.
 Two further multi-agent adversarial audits (a 152-agent deep hunt and a 159-agent
 "hardcore" hunt; full write-up + per-finding PoCs in `docs/HARDENING.md` §3.1c/§3.1d)
 fixed these additional invariants. None breaks the cryptographic envelope — they
-harden behaviour against the dir-write threat model (§8) and the untrusted import
-mirror (§6.3). Each fix carries a regression test (see `HARDENING.md`).
+harden behaviour against the dir-write threat model (§8) and untrusted input (a merge
+source, and until 0.7.0 the import mirror of §6.3). Each fix carries a regression test (see `HARDENING.md`).
 
 - **Deletion is durable against manifest loss (tombstones).** A lazy
   `remove_document` only drops the manifest entry; the encrypted frame lingers until a
@@ -1873,16 +1810,15 @@ mirror (§6.3). Each fix carries a regression test (see `HARDENING.md`).
   has been fully re-encrypted. This keys on `remove_document`, not on record
   references, so the deliberate "compaction never silently drops a *not-yet-reclaimed*
   orphan" guarantee (§11.1) is preserved.
-- **Untrusted-import hardening (`import_tree`, §6.3).** Blob ids are validated against
-  a strict **lowercase-hex allowlist** (`is_safe_blob_id` — real ids are 32 hex
-  chars), which also rejects Windows ADS/drive-relative/device-name escapes and
-  case-insensitive-FS collisions. Mirror-supplied virtual paths reject control bytes
-  **and Unicode bidi/zero-width** chars (`is_safe_doc_path` — RLO/`U+202E` label
-  spoofing). A mirror that lists the same id twice is rejected (a duplicate id would
-  leave two frames for one id, enabling a later truncation to roll the document back
-  to a stale version). The capped reads open with `O_NOFOLLOW` (`read_bounded`) so a
-  symlink swapped in after the stat-check cannot redirect the read to an arbitrary
-  file (a TOCTOU that previously could launder e.g. `/etc/shadow` into the vault).
+- **Untrusted-import hardening.** Blob ids from another vault are validated against a
+  strict **lowercase-hex allowlist** (`is_safe_blob_id` — real ids are 32 hex chars),
+  which also rejects Windows ADS/drive-relative/device-name escapes and
+  case-insensitive-FS collisions. Virtual paths it supplies reject control bytes **and
+  Unicode bidi/zero-width** chars (`is_safe_doc_path` — RLO/`U+202E` label spoofing).
+  Both run on every merge source (`merge_from`). They were first written for the
+  plaintext-mirror import (`import_tree`), which also rejected a mirror listing one id
+  twice and read its files `O_NOFOLLOW`; that import went with the command-line program
+  after 0.7.0.
 - **What counts as a "spoofy" character, and why it is not simply all of `Cf`.**
   `records::is_spoofy_format_char` is the single definition behind `display_safe`,
   `doc_filename` and `is_safe_doc_path`, so it decides what an untrusted string may
@@ -1904,23 +1840,22 @@ mirror (§6.3). Each fix carries a regression test (see `HARDENING.md`).
   console handles, and the superscript `COM¹`–`COM³` spellings Windows folds onto
   `COM1`–`COM3`) resolves to a *device*, not a file, so it must never become a real path
   component — otherwise an heir extracting on Windows gets an I/O error where the
-  document should be. `records::is_windows_reserved_name` is that rule, and both
-  exporters — the core's `doc_tree_relpath` (GUI + `export_tree`) and the CLI's
-  `safe_relative_path` (`extract`) — call it and apply the same `_`-prefix **repair**, so
-  one vault always lays out identically whichever front-end writes it. The repair renames
-  rather than drops the component: dropping a directory level collapses documents that
-  differ only by it into one folder. A test asserts the two agree, because them having
-  silently drifted apart is the bug this closes (audit 2026-07-25 round 2, R2-2).
+  document should be. `records::is_windows_reserved_name` is that rule, and the document
+  exporter's path builder (`doc_tree_relpath`) applies it with a `_`-prefix **repair**.
+  The repair renames rather than drops the component: dropping a directory level
+  collapses documents that differ only by it into one folder. Until 0.7.0 the
+  command-line `extract` had its own path builder, and a test asserted the two agreed,
+  because them having silently drifted apart was the bug this closed (audit 2026-07-25
+  round 2, R2-2).
 - **KDF parameter bounds are shared and enforced both ways.** `KdfParams::validate()`
   (m_cost ≤ 512 MiB, t_cost ≤ 16, p_cost ≤ 16) runs on the read path (`Header::parse`,
-  a pre-derivation DoS guard, §9.13) **and** the write paths (`create`/`import_tree`),
+  a pre-derivation DoS guard, §9.13) **and** the write path (`create`),
   so a vault can never be written that the reader would later refuse, and a tampered
   header cannot force a multi-GiB Argon2 allocation per open. The default always
   validates (pinned by a test).
-- **`backup()` is lock-correct and symlink-safe.** The free `backup` acquires the
-  single-writer lock (CLI/standalone); an *open* session uses `OpenVault::backup`,
-  which reuses its held lock (re-acquiring the per-fd flock in-process would
-  self-deadlock). The snapshot refuses a symlinked source `vault.pmv` (and `copy_dir`
+- **`backup()` is lock-correct and symlink-safe.** `OpenVault::backup` reuses a writable
+  session's held lock (re-acquiring the per-fd flock in-process would self-deadlock), and
+  a read-only session takes the lock for the copy alone. The snapshot refuses a symlinked source `vault.pmv` (and `copy_dir`
   refuses symlink entries), so a backup cannot copy an arbitrary link target.
 - **FFI no-oracle contract restored.** Every open failure — including
   `ArchiveMismatch` (reachable only *after* a correct-password decrypt) and the
@@ -1957,7 +1892,7 @@ produced a first batch of 9 secret-hygiene/correctness fixes and a second batch 
 - **Whole-vault serialization no longer strands plaintext.** `serialize_secret_json`
   sizes the buffer exactly (a counting pass) then serializes once with no reallocation,
   so `serde_json` no longer frees partial cleartext-JSON buffers (every password)
-  unscrubbed on each save / `export_tree` / CLI `decrypt`.
+  unscrubbed on each save.
 - **Recovery is bounded and symlink-safe.** `decrypt_with_redundancy` tries each
   candidate against the key derived from its **own** salt first (sibling fallback only
   for mirror + bak1), bounding work to ~O(candidates) AEAD decrypts instead of
@@ -1968,19 +1903,18 @@ produced a first batch of 9 secret-hygiene/correctness fixes and a second batch 
   removes `.volume.old`/`.manifest.old` left if a rekey's best-effort cleanup failed
   post-commit (old-key ciphertext was otherwise lingering forever).
 - **Smaller correctness/robustness fixes.** `decode_vault_with_key` validates the
-  AEAD-authenticated JSON-body version (was header byte only); `import_tree` clears
-  carried-over tombstones; `manifest.seq` uses `saturating_add`; `doc_filename` /
+  AEAD-authenticated JSON-body version (was header byte only); `manifest.seq` uses
+  `saturating_add`; `doc_filename` /
   `export_document_into` neutralize Windows reserved device names + trailing dots/spaces;
   `save_internal` distinguishes a missing primary from a real read error instead of
   swallowing it; `create()` re-checks existence **under the lock** (a pre-lock TOCTOU
   could otherwise let a second concurrent creator overwrite the winner's vault).
-- **UI secret-residue + terminal/CLI safety.** The cloned-password edit buffers use
-  `presize_secret` (calling `reserve` on a just-cloned `String` itself reallocated and
-  stranded the cleartext); the hardened Ctrl+C moves the secret out of egui's `CopyText`
-  command instead of cloning-then-dropping the original unwiped; the no-echo password
-  prompt restores cooked mode on panic (RAII guard) and treats **Esc as cancel**; the
-  GUI launcher and console binary resolve a `-`-prefixed vault directory identically;
-  and `decrypt`/`manifest` reject extra positional args.
+- **UI secret-residue.** The cloned-password edit buffers use `presize_secret` (calling
+  `reserve` on a just-cloned `String` itself reallocated and stranded the cleartext); the
+  hardened Ctrl+C moves the secret out of egui's `CopyText` command instead of
+  cloning-then-dropping the original unwiped. (The same round hardened the command-line
+  program's no-echo password prompt and argument parsing, which went with it after
+  0.7.0.)
 - **Mobile/packaging.** Android `dataExtractionRules` now excludes the vault from
   device-to-device transfer (not just cloud backup); the release build requires a real
   out-of-repo keystore (debug key only with a loud warning); iOS adds a Data-Protection
@@ -1998,7 +1932,7 @@ every background-to-paste and break the copy workflow. New private directories a
 then hardened to `0700` (`harden_dir`), a sub-millisecond default-umask window; contents are
 created `O_EXCL 0600`, so this is a directory-listing-visibility nit, not a content exposure.
 
-### 13.3 Windows GUI subsystem — the two-binary split
+### 13.3 Windows GUI subsystem
 
 **Symptom.** On Windows, launching the app showed **two windows**: a command/console
 window *and* the GUI. The cause is the subsystem a Windows executable is linked
@@ -2006,29 +1940,23 @@ against. A normal Rust binary is a **console-subsystem** program, so when it is
 started from Explorer or a shortcut the OS allocates a console window for it before
 the GUI's window appears on top.
 
-**Constraint.** The fix is to link the GUI as a **GUI-subsystem** program
-(`#![windows_subsystem = "windows"]`), which suppresses the console. But the subsystem
-is fixed at link time — a single executable cannot be a console app for the CLI
-subcommands (`decrypt`, `extract`, `compact`, …) *and* a windowless GUI app. The usual single-binary escape — link as a GUI app and call
-`AttachConsole`/`FreeConsole` at runtime to borrow the parent terminal when needed —
+**Mechanism.** The app is linked as a **GUI-subsystem** program:
+`src/bin/vaultis-gui.rs` carries `#![cfg_attr(windows, windows_subsystem = "windows")]`,
+which suppresses the console. The `cfg_attr` makes the attribute inert off Windows. The
+cost is that a GUI-subsystem program has no console to print to, so on Windows
+`--version` and `--help` print nothing; the app shows its version beside **Help**.
+
+The subsystem is fixed at link time, and the usual single-binary escape — link as a GUI
+app and call `AttachConsole`/`FreeConsole` at runtime to borrow the parent terminal —
 requires Win32 FFI, i.e. an `unsafe` block, which the crate forbids
-(`#![forbid(unsafe_code)]`).
+(`#![forbid(unsafe_code)]`). So until 0.7.0, when there were command-line subcommands
+(`decrypt`, `extract`, `compact`, …), they lived in a second, **console** binary,
+`vaultis`, beside the windowed one — the `python.exe` / `pythonw.exe` pattern. With the
+command line gone there is one program, `vaultis-gui` (`default-run`). The path and flag
+logic it uses (`resolve_interactive`, `default_vault_path`, `vault_file`) stays in the
+library module `vaultis::launch`, where it is tested.
 
-**Mechanism.** The project therefore builds **two binaries** (the `python.exe` /
-`pythonw.exe` pattern):
-
-- **`vaultis`** (`src/main.rs`) — the **console** binary: all CLI subcommands, and
-  `vaultis [DIR]` launches the same GUI.
-- **`vaultis-gui`** (`src/bin/vaultis-gui.rs`) — a thin **GUI-subsystem** launcher
-  carrying `#![cfg_attr(windows, windows_subsystem = "windows")]`. It parses only an
-  interactive launch (optional vault `DIR` + `--write`) and calls `gui::run`. The
-  `cfg_attr` makes the attribute inert off Windows, so elsewhere `vaultis-gui` is
-  simply "the GUI".
-
-To guarantee both binaries resolve the vault path identically, the shared path/flag
-logic (`default_vault_path`, `vault_file`, `resolve_interactive`) moved out of
-`main.rs` into a small library module, `vaultis::launch`; `main.rs` imports it, so
-its call sites are unchanged. `default-run = "vaultis"` keeps `cargo run` /
-`cargo install` pointed at the console binary, and the Windows cross-compile CI job
-(§12.5/IMPLEMENTATION) now builds `--bins`, so the GUI-subsystem build is checked on
-every push. No new dependencies, no `unsafe`.
+The crash-recovery and cross-process lock tests need a separate process to kill or to
+hold the lock; that is `vaultis-testkit` (`src/bin/vaultis-testkit.rs`), which is built
+only with the `fault-injection` feature (`required-features`), so no release build
+contains it.

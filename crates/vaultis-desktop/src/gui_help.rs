@@ -123,13 +123,6 @@ pub(crate) const TOPICS: &[Topic] = &[
                  each with its own two passwords. See “Opening or creating a vault” for exactly \
                  how that works and what to click.",
             ),
-            Block::Sub("Two ways to open the same vault"),
-            Block::P(
-                "This window is the point-and-click version (vaultis-gui), used for everyday \
-                 viewing and editing. There are also separate command-line tools for bulk jobs \
-                 like backups and exports. Most people only ever need this window; the \
-                 command-line tools are covered in “Command line” under Reference.",
-            ),
         ],
     },
     Topic {
@@ -346,12 +339,13 @@ pub(crate) const TOPICS: &[Topic] = &[
                  attached document. This is the same operation the Backup button performs; doing it \
                  by hand with your file manager, cp, rsync, or robocopy works exactly as well.",
             ),
-            Block::Sub("Scripting it — the command line"),
+            Block::Sub("Backing up on a schedule"),
             Block::P(
-                "`vaultis backup [DIR] DEST` performs this same whole-folder copy, needs no \
-                 passwords, and can be wired into an unattended scheduled job — cron on Linux/macOS, \
-                 Task Scheduler on Windows — so backups happen on a schedule instead of depending on \
-                 remembering to click a button. See “Command line” under Reference.",
+                "Because a backup is just a copy of the folder, an unattended scheduled job can \
+                 make one — cron on Linux/macOS, Task Scheduler on Windows — copying the whole \
+                 vault folder with cp, rsync or robocopy. It needs no passwords. Schedule it for a \
+                 time the app is not open in write mode, so no save can happen halfway through the \
+                 copy.",
             ),
             Block::Bullets(&[
                 "Back the vault up after any session where you changed something.",
@@ -1410,11 +1404,7 @@ pub(crate) const TOPICS: &[Topic] = &[
                  plus whichever documents come along with them.",
                 "Click Apply, or simply go back without changing anything if you are not ready.",
             ]),
-            Block::Note(
-                "Back this vault up before applying an update, just in case. The equivalent \
-                 command-line tool is `vaultis update-from OTHER [DIR] --dry-run`, which prints the \
-                 exact same preview without actually changing anything.",
-            ),
+            Block::Note("Back this vault up before applying an update, just in case."),
             Block::P(
                 "After an update finishes, run \"Sync types from records\" in Config if the \
                  records that came in use type or subtype words your own vault's lists do not have \
@@ -1438,8 +1428,8 @@ pub(crate) const TOPICS: &[Topic] = &[
             Block::P("Both matter for privacy as well as size. A leftover block still holds the old \
                  document, encrypted: anyone with both passwords and a copy of the files could \
                  recover it. And the history keeps every earlier value, old passwords included."),
-            Block::P("Compacting reclaims both. It is in Configuration → “Compact the vault”, in edit \
-                 mode, because it rewrites the whole vault:"),
+            Block::P("Compacting reclaims both. It is in Config → “Compact the vault”, in edit mode, \
+                 because it rewrites the whole vault:"),
             Block::Rows(&[
                 ("Remove leftover document blocks", "Re-packs the document archive from scratch, dropping the leftover blocks."),
                 ("Trim edit history → All of it", "Drops ALL recorded edit history, for every record."),
@@ -1558,11 +1548,6 @@ pub(crate) const TOPICS: &[Topic] = &[
                 "\"Upload from\" needs the path to an actual FILE, including its filename at the \
                  end — pointing it at just a folder will not work.",
             ]),
-            Block::Note(
-                "The separate command-line tools take paths as ordinary typed arguments instead, \
-                 where your own shell strips the quotes before the program ever even sees them — \
-                 quote any path containing spaces there the normal way your shell expects.",
-            ),
         ],
     },
     Topic {
@@ -1596,37 +1581,21 @@ pub(crate) const TOPICS: &[Topic] = &[
         id: "cli",
         section: "Reference",
         title: "Command line",
-        blurb: "Everything the console version of the program can do that this graphical window cannot — mainly bulk, one-off jobs.",
+        blurb: "The options the program accepts when a shortcut or a terminal starts it.",
         body: &[
             Block::P(
-                "The console program (`vaultis`) opens the exact same vaults as this window, and \
-                 adds a handful of bulk operations on top. DIR means the vault's folder; leaving it \
-                 out simply uses your default one. Every single command prompts you for the two \
-                 passwords before doing anything.",
+                "DIR means the vault's folder; leaving it out uses your default one. Everything \
+                 else is done inside this window.",
             ),
             Block::Rows(&[
-                ("vaultis [DIR]", "Launches this same graphical app, in read-only mode."),
-                ("vaultis --write [DIR]", "Launches it able to make changes instead."),
-                ("vaultis decrypt [DIR]", "Prints the ENTIRE decrypted vault as JSON text — every secret, in plain readable text."),
-                ("vaultis manifest [DIR]", "Prints the decrypted index of your uploaded documents."),
-                ("vaultis extract [DIR] OUT", "Decrypts every single stored document out into the folder OUT."),
-                ("vaultis backup [DIR] DEST", "Copies the still-encrypted vault into a new, timestamped folder under DEST."),
-                ("vaultis export-tree [DIR] OUT", "Writes a complete, fully decrypted mirror of the whole vault."),
-                ("vaultis import-tree SRC [DIR]", "Builds a BRAND-NEW encrypted vault, with new passwords you choose, out of such a mirror."),
-                ("vaultis update-from OTHER [DIR]", "Pulls newer records in from another vault; add --dry-run to preview it first without changing anything."),
-                ("vaultis compact [DIR] …", "Reclaims wasted space. See “Keeping the vault small”."),
-                ("vaultis --help", "The full, authoritative list of every option this tool supports."),
-                ("vaultis --version", "Prints which version of the program this is — the same number shown beside “Help” above."),
+                ("vaultis-gui [DIR]", "Opens the app on that vault, in read-only mode."),
+                ("vaultis-gui --write [DIR]", "Opens it able to make changes instead."),
+                ("vaultis-gui --version", "Prints which version this is — the same number shown beside “Help” above."),
+                ("vaultis-gui --help", "Prints this list."),
             ]),
-            Block::Warn(
-                "decrypt, extract, and export-tree all write or print your data with absolutely no \
-                 encryption at all. Redirecting decrypt's output into a file, for example, puts \
-                 every single password onto your disk in plain, readable text.",
-            ),
             Block::Note(
-                "export-tree and import-tree round-trip with each other, which is deliberately the \
-                 \"escape hatch\": your data can always be taken completely out of this program's \
-                 format, in full, if you ever needed to.",
+                "On Windows, --version and --help print nothing: the app has no console window \
+                 to print to. The version is always shown beside “Help” above.",
             ),
         ],
     },
@@ -1850,9 +1819,10 @@ pub(crate) const TOPICS: &[Topic] = &[
             Block::Sub("What if this program itself no longer exists by the time it's needed?"),
             Block::P(
                 "Keep a copy of the program itself stored alongside your backup, just in case. \
-                 Failing that, `export-tree` turns any vault into an ordinary folder of plain files \
-                 and JSON text that essentially any future tool could read — your data is never \
-                 permanently trapped inside this one program's format.",
+                 Your data is not trapped in this program's format: the Export button on each tab \
+                 writes every record on it to an ordinary CSV file that any spreadsheet opens, and \
+                 every attached document can be saved out as the normal file it was. Those \
+                 exports are not encrypted, so keep them as safely as the passwords.",
             ),
             Block::Sub("Why does the search sometimes find a name I did not even type?"),
             Block::P(
@@ -1903,10 +1873,12 @@ pub(crate) const TOPICS: &[Topic] = &[
                  speeding up a purely computational hash.",
             ),
             Block::Note(
-                "This cost is fixed into a vault when it is CREATED and cannot be changed \
-                 afterwards without rebuilding the vault from scratch. It can be raised at creation \
+                "This cost is fixed into a vault when it is CREATED. It can be raised at creation \
                  time (VAULTIS_KDF_MCOST_MIB / VAULTIS_KDF_TCOST environment variables, 1–512 MiB \
-                 and 1–16 passes), but think hard before doing so: that cost is paid on every \
+                 and 1–16 passes). To move an existing vault to a new cost, create a new vault that \
+                 way and bring everything across with “Update from another vault”: every record, \
+                 with its history, and every attached document comes over; the old vault's \
+                 settings and audit log stay behind. But think hard before raising it: that cost is paid on every \
                  single open, forever, on every device — including whatever an executor may be \
                  using years from now. Extra password length is free at open time and buys far more \
                  real security than raising this knob does; \"my executor could not open it\" is a \

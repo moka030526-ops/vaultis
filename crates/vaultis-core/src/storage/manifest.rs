@@ -20,7 +20,7 @@ impl VolumeStore {
         // the cap passes) would otherwise be read UNBOUNDEDLY → OOM on every vault open.
         // `symlink_metadata` does not follow the link (cheap early reject + over-size reject
         // without a big read); the bounded O_NOFOLLOW read closes the residual open-time
-        // TOCTOU, matching `vault::read_bounded` and `append_frame`.
+        // TOCTOU, matching `fsutil::read_bounded_nofollow` and `append_frame`.
         let meta = fs::symlink_metadata(path)?;
         if meta.file_type().is_symlink() {
             return Err(StorageError::Corrupt(format!("manifest.{part} is a symlink")));

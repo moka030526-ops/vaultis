@@ -1544,6 +1544,41 @@ fn start_page_prefills_vault_dir_and_switches_mode_with_directory() {
 }
 
 #[test]
+fn creating_a_vault_uses_the_requested_kdf_cost_and_says_so() {
+    // A cost from VAULTIS_KDF_MCOST_MIB / VAULTIS_KDF_TCOST must reach the file, and be
+    // reported where a Windows user can see it: the status line. With nothing requested,
+    // the status line stays as it was.
+    let base = std::env::temp_dir().join(format!("vaultis-gui-kdf-{}", nanos()));
+    std::fs::create_dir_all(&base).unwrap();
+    let default = KdfParams::default();
+    let cases = [
+        (crate::KdfRequest { mib: Some("8".into()), t_cost: Some("1".into()) }, (8 * 1024, 1), Some("non-default KDF cost (8 MiB, 1 passes)")),
+        (crate::KdfRequest { mib: Some("4096".into()), t_cost: None }, (default.m_cost, default.t_cost), Some("outside the accepted range")),
+        (crate::KdfRequest::default(), (default.m_cost, default.t_cost), None),
+    ];
+    for (i, (request, expect, note)) in cases.into_iter().enumerate() {
+        let dir = base.join(format!("v{i}"));
+        let mut app = GuiApp::new(dir.join("vault.pmv"), true);
+        assert_eq!(app.auth_mode, AuthMode::Create);
+        app.kdf_request = request;
+        app.pw1 = "a".into();
+        app.confirm1 = "a".into();
+        app.pw2 = "b".into();
+        app.confirm2 = "b".into();
+        app.submit_auth();
+        assert!(app.vault.is_some(), "case {i} created; status: {}", app.status);
+        let raw = std::fs::read(dir.join("vault.pmv")).unwrap();
+        let le = |at: usize| u32::from_le_bytes(raw[at..at + 4].try_into().unwrap());
+        assert_eq!((le(9), le(13)), expect, "case {i}: the header holds the cost the vault was created with");
+        match note {
+            Some(n) => assert!(app.status.starts_with("New vault created. · ") && app.status.contains(n), "case {i}: {}", app.status),
+            None => assert_eq!(app.status, "New vault created.", "case {i}"),
+        }
+    }
+    std::fs::remove_dir_all(&base).ok();
+}
+
+#[test]
 fn start_page_read_only_cannot_create_in_empty_dir() {
     // Pointing read-only mode at a directory with no vault: Create mode is shown, but
     // submit refuses (you can't create a vault read-only) — the field stays usable so
@@ -1716,8 +1751,7 @@ fn export_current_tab_csv_writes_accounts_file_in_gui() {
 fn exports_into_the_vault_folder_are_refused_in_gui() {
     // A CSV export carries every account password in the CLEAR and a document export is
     // the decrypted file, so neither may land inside the vault folder — the user's next
-    // backup or folder sync of that vault would carry the plaintext with it. The CLI has
-    // refused this since the extract/export-tree guards; the GUI must too.
+    // backup or folder sync of that vault would carry the plaintext with it.
     let (mut app, path) = app_unlocked("guioutguard");
     let vault_dir = path.parent().unwrap().to_path_buf();
     {

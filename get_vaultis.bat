@@ -324,9 +324,6 @@ echo "  Open it from Launchpad, Spotlight, or the Applications folder."
 echo "  It opens read-only; tick \"Open for editing\" on the lock screen to"
 echo "  make changes."
 echo
-echo "  The command-line tools:"
-echo "    \"$APP/Contents/MacOS/vaultis\""
-echo
 if [ -n "$KEPT_PREVIOUS" ]; then
     echo "  The version it replaced is kept, ready to run again if needed:"
     echo "    $KEPT_PREVIOUS"
@@ -625,8 +622,12 @@ try {
     # recorded beside them. The app itself copies each vault aside before a new version
     # first changes it; this is the other half of an undo.
     $PrevDir = Join-Path $InstallDir "previous"
-    $OldExe = Join-Path $InstallDir "vaultis.exe"
-    if (Test-Path -LiteralPath $OldExe) {
+    # Files a package owns that not every package ships: the console vaultis.exe (older
+    # packages only) and vaultis-version.txt (newer ones only). Each is kept in previous\
+    # with the rest of the old version, then removed (below) when the package being
+    # installed does not ship it, so the folder never mixes two versions.
+    $OptionalNames = @('vaultis.exe', 'vaultis-version.txt')
+    if (Test-IsVaultisInstall $InstallDir) {
         if (Test-Path -LiteralPath $PrevDir) {
             if (Test-LooksLikeVault $PrevDir) {
                 throw "$PrevDir looks like a vault. Move it somewhere else and run this again."
@@ -634,13 +635,30 @@ try {
             Remove-Item -LiteralPath $PrevDir -Recurse -Force
         }
         New-Item -ItemType Directory -Path $PrevDir -Force | Out-Null
-        # The old program names itself ("vaultis 0.5.0"). One too old or too broken to
-        # answer is still worth keeping, just without a version on the label.
-        try { $OldVersion = ((& $OldExe --version) | Select-Object -First 1).Trim() }
+        # The version being replaced ("vaultis 0.5.0"). Newer packages carry it in
+        # vaultis-version.txt; older ones had the console vaultis.exe, which names itself.
+        # The windowed vaultis-gui.exe is never asked: older releases opened a window on
+        # --version instead of answering. An install too old or too broken to say is
+        # still worth keeping, just without a version on the label.
+        $OldVersion = "unknown"
+        $VersionFile = Join-Path $InstallDir "vaultis-version.txt"
+        $OldCli = Join-Path $InstallDir "vaultis.exe"
+        try {
+            if (Test-Path -LiteralPath $VersionFile -PathType Leaf) {
+                $OldVersion = [string](Get-Content -LiteralPath $VersionFile -TotalCount 1)
+            }
+            elseif (Test-Path -LiteralPath $OldCli -PathType Leaf) {
+                $OldVersion = [string]((& $OldCli --version) | Select-Object -First 1)
+            }
+        }
         catch { $OldVersion = "unknown" }
+        # Printable ASCII only, and short: this lands on the console and in a label.
+        $OldVersion = ($OldVersion -replace '[^\x20-\x7E]', '').Trim()
+        if ($OldVersion.Length -gt 64) { $OldVersion = $OldVersion.Substring(0, 64) }
         if (-not $OldVersion) { $OldVersion = "unknown" }
-        foreach ($Item in Get-ChildItem -LiteralPath $StageDir -Force -File) {
-            $Current = Join-Path $InstallDir $Item.Name
+        $KeepNames = @(Get-ChildItem -LiteralPath $StageDir -Force -File | ForEach-Object { $_.Name }) + $OptionalNames
+        foreach ($Name in $KeepNames) {
+            $Current = Join-Path $InstallDir $Name
             if (Test-Path -LiteralPath $Current -PathType Leaf) {
                 Copy-Item -LiteralPath $Current -Destination $PrevDir -Force
             }
@@ -697,6 +715,18 @@ try {
         # -Force overwrites files. Directories merge, which is what an upgrade over an
         # existing install wants for anything that is not a vault.
         Copy-Item -LiteralPath $Item.FullName -Destination $InstallDir -Recurse -Force
+    }
+
+    # A file the package being installed does not ship is a leftover of the old version:
+    # an older vaultis.exe beside the new program, or a version label that no longer
+    # applies. Its copy is in previous\ (above).
+    foreach ($Name in $OptionalNames) {
+        $Stale = Join-Path $InstallDir $Name
+        if ((Test-Path -LiteralPath $Stale -PathType Leaf) -and
+            -not (Test-Path -LiteralPath (Join-Path $StageDir $Name))) {
+            Remove-Item -LiteralPath $Stale -Force
+            Write-Host "  removed $Name, which this version no longer includes"
+        }
     }
 }
 finally {

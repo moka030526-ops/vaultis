@@ -53,8 +53,8 @@ impl OpenVault {
     }
 
     /// Scan every record and add any asset/account **type** + account **subtype** it uses that
-    /// is missing from the editable category lists (§4.2), so types brought in by a merge,
-    /// `import-tree`, or older data show up in Config and the dropdowns. Returns the number of
+    /// is missing from the editable category lists (§4.2), so types brought in by a merge
+    /// or older data show up in Config and the dropdowns. Returns the number of
     /// category entries added; a no-op returns `Ok(0)` without writing. Requires `--write`.
     ///
     /// **Purely additive**: this only inserts missing entries — it NEVER deletes a configured

@@ -106,8 +106,8 @@ fn dropping_chained_keys_leaves_no_page_locked() {
 
 #[test]
 fn default_params_pass_their_own_validator() {
-    // Invariant: the SHIPPED default must validate — the GUI/CLI always create
-    // and import with `KdfParams::default()`, so if the default fell outside the
+    // Invariant: the SHIPPED default must validate — the apps create with
+    // `KdfParams::default()` unless overridden, so if the default fell outside the
     // bounds, every new vault would be rejected (BadParams). This also pins the
     // ceilings ABOVE the default (e.g. catches MAX_M_COST being mis-set below the
     // 64 MiB default), and the explicit value guards the constant arithmetic.

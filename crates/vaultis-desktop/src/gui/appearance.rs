@@ -636,7 +636,6 @@ pub(super) const MIN_INNER_SIZE: [f32; 2] = [900.0, 670.0];
 /// not depend on the repository still being present next to the binary, and a missing
 /// file must not be able to change what the program does. Decode failure is not fatal —
 /// the window simply opens with the platform default, exactly as before.
-#[cfg(feature = "gui")]
 pub(super) fn window_icon() -> Option<egui::IconData> {
     // The locked-vault mark (the read-only default), matching packaging/linux's
     // "vaultis (View)" launcher.

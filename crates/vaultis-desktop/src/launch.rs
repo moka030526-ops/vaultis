@@ -1,16 +1,12 @@
-//! Launch helpers shared by the two binaries.
+//! Launch helpers: where the vault is, and what the command line asked for.
 //!
-//! The project ships two executables that resolve the vault location identically:
-//! the console `vaultis` (CLI subcommands) and the
-//! windowed `vaultis-gui` (the graphical UI built as a Windows **GUI-subsystem**
-//! app, so it opens *without* a command window). Keeping the path/flag logic here —
-//! instead of duplicated in each binary — guarantees `vaultis DIR` and
-//! `vaultis-gui DIR` open the same vault.
+//! `vaultis-gui` (the graphical UI, built as a Windows **GUI-subsystem** app so it opens
+//! *without* a command window) resolves its vault location and flags here, and so does
+//! the lock screen, so a launch and a later pick agree on every path.
 //!
-//! That guarantee covers the *flags* as well as the path, which is why [`VERSION_LINE`]
-//! and the `--help`/`--version` handling in [`resolve_interactive`] live here too: when
-//! only the console binary knew those tokens, `vaultis-gui --version` opened a vault
-//! directory named `--version` instead of answering (audit 2026-07-29 round 2, L-1).
+//! The `--help`/`--version` handling in [`resolve_interactive`] lives here too: before it
+//! did, `vaultis-gui --version` opened a vault directory named `--version` instead of
+//! answering (audit 2026-07-29 round 2, L-1).
 
 use std::path::{Path, PathBuf};
 
@@ -322,8 +318,8 @@ pub fn join_root_name(root: &str, name: &str) -> String {
 /// Precedence is **argument > last root > empty**:
 ///
 /// 1. An **explicitly launched** vault (a `path` differing from the per-user default) always
-///    wins: its parent becomes the root and its folder the selected name, so `vaultis DIR`
-///    opens exactly `DIR`.
+///    wins: its parent becomes the root and its folder the selected name, so
+///    `vaultis-gui DIR` opens exactly `DIR`.
 /// 2. Otherwise, the last root a vault was successfully opened from (if any): browsed, with
 ///    nothing pre-selected — the user still picks the vault.
 /// 3. Otherwise **empty**: the start page opens with both boxes blank and the user types or
@@ -440,15 +436,11 @@ pub fn discover_vaults(root: &str) -> VaultScan {
 }
 
 /// This build's identity: the program name plus the `vaultis` crate version.
-///
-/// Lives here rather than in `main.rs` so the console and windowed binaries print the
-/// *same* string — `scripts/release.sh` requires the release tag to match this crate's
-/// version, so this line names exactly one published build.
+/// `scripts/release.sh` requires the release tag to match this crate's version, so this
+/// line names exactly one published build.
 pub const VERSION_LINE: &str = concat!("vaultis ", env!("CARGO_PKG_VERSION"));
 
-/// What the windowed binary should print for `--help`. Deliberately short: the console
-/// binary owns the subcommands (and the full `--help`), because it is the one with a
-/// console to print them to.
+/// What `vaultis-gui --help` prints.
 pub const GUI_USAGE: &str = concat!(
     "vaultis ",
     env!("CARGO_PKG_VERSION"),
@@ -461,13 +453,11 @@ USAGE:
     vaultis-gui --help       Show this message
 
 DIR is the vault DIRECTORY (it holds vault.pmv, manifest/, and volume/); the per-user
-default is used if it is omitted. This windowed binary understands only an interactive
-launch. The CLI subcommands (decrypt, manifest, extract, backup, export-tree,
-import-tree, update-from, compact) live in the console binary — run `vaultis --help`
-for those."
+default is used if it is omitted. Everything else is done inside the app: its Help
+button opens the full manual."
 );
 
-/// What a windowed-binary command line asked for.
+/// What a `vaultis-gui` command line asked for.
 ///
 /// `--help`/`--version` are requests to *print and exit*, not vault paths — modelled as
 /// their own variants so the caller cannot accidentally treat them as a directory, which
@@ -482,53 +472,46 @@ pub enum Interactive {
 }
 
 /// Whether the command line asks for a WRITABLE session (`--write`). The read-only gate
-/// starts here: both binaries decide writability through this one function, so the rule
-/// is defined — and tested — once (audit 2026-10-10, A-1: the console binary used to
-/// compute it inline, where no test could observe it).
+/// starts here, in this one function, so the rule is defined — and tested — once (audit
+/// 2026-10-10, A-1: a second launcher used to compute it inline, where no test could
+/// observe it).
 pub fn wants_write(args: &[String]) -> bool {
     args.iter().any(|a| a == "--write")
 }
 
-/// The error both binaries give for the removed `--tui` flag.
-pub const TUI_REMOVED: &str = "the terminal UI (--tui) has been removed; run `vaultis-gui [DIR]` (or `vaultis [DIR]`) \
-     for the graphical app, or use a subcommand (run `vaultis --help`).";
+/// The error for the removed `--tui` flag.
+pub const TUI_REMOVED: &str = "the terminal UI (--tui) has been removed; run `vaultis-gui [DIR]` for the graphical app.";
 
 /// Resolve an interactive launch from the process arguments (everything *after*
 /// the program name).
 ///
 /// The first non-flag argument is the vault DIRECTORY (its `vault.pmv` is used);
 /// if there is none, the per-user default is used. `--write` enables mutations.
-/// This is the windowed launcher's whole command line — it has no console, so it
-/// deliberately understands only what an interactive launch needs and leaves the
-/// CLI subcommands to the console binary.
+/// This is the app's whole command line.
 pub fn resolve_interactive(args: &[String]) -> Result<Interactive, String> {
-    // The four print-and-exit tokens, answered FIRST and in the same order as the console
-    // binary (`main.rs`), so both binaries agree on what a bare `--version` means. Before
-    // this, only the console binary knew them: `vaultis-gui --version` fell through to the
-    // positional filter below and opened a vault directory literally named `--version`,
-    // silently on Windows, where the GUI subsystem swallows the error message.
+    // The four print-and-exit tokens, answered FIRST. Before this, `vaultis-gui --version`
+    // fell through to the positional filter below and opened a vault directory literally
+    // named `--version`, silently on Windows, where the GUI subsystem swallows the error
+    // message.
     if args.iter().any(|a| a == "--help" || a == "-h") {
         return Ok(Interactive::Help);
     }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         return Ok(Interactive::Version);
     }
-    // The terminal UI was removed; refuse its old flag in both binaries alike (see
-    // `TUI_REMOVED`) instead of silently ignoring it here while the console one errors.
+    // The terminal UI was removed; refuse its old flag (see `TUI_REMOVED`) rather than
+    // take it for a vault directory.
     if args.iter().any(|a| a == "--tui") {
         return Err(TUI_REMOVED.to_string());
     }
     let writable = wants_write(args);
     // Treat ONLY the exact known flags as flags — NOT any '-'-prefixed token. A blanket
     // `starts_with('-')` filter silently ignored a vault directory whose name begins with
-    // '-' (falling back to the default vault) while the console binary, which strips only the
-    // exact `--write` token, treated it as the directory — so `vaultis DIR` and
-    // `vaultis-gui DIR` could open DIFFERENT vaults. Matching the exact set keeps both
-    // binaries' resolution identical (the module's stated guarantee). The help/version
-    // tokens never reach here — they returned above, in both binaries.
+    // '-' and fell back to the default vault. The help/version tokens never reach here —
+    // they returned above.
     let positionals: Vec<&String> = args.iter().filter(|a| *a != "--write").collect();
     // At most ONE positional (the optional vault DIR). Reject extras instead of silently
-    // opening the first and ignoring the rest — matching the console binary's arity checks.
+    // opening the first and ignoring the rest.
     if positionals.len() > 1 {
         return Err(format!(
             "too many arguments: expected at most one vault DIR, got {}: {:?}. Usage: vaultis-gui [DIR] [--write]",

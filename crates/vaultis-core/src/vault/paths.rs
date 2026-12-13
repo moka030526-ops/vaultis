@@ -30,12 +30,11 @@ pub(super) fn is_safe_blob_id(id: &str) -> bool {
     // vector that the old `!contains(['/','\\','\0'])` denylist missed on Windows:
     // `:` (NTFS alternate-data-stream `foo:bar` / drive-relative `C:evil`), reserved
     // device names (NUL/CON/COM1 — they contain non-hex letters), control bytes,
-    // trailing dot/space, and `.`/`..`. The id is later used as a real filename on
-    // both import-read (`vol.<p>/<id>`) and export-write, so this must hold.
+    // trailing dot/space, and `.`/`..`. The id is used as a real filename
+    // (`vol.<p>/<id>`), so this must hold.
     // LOWERCASE hex only: `records::random_id` emits lowercase, and accepting
-    // uppercase too would let an import-planted `AA..` and a real `aa..` coexist on
-    // Linux but COLLIDE on a case-insensitive filesystem (APFS/NTFS), breaking a
-    // later `export_tree`/backup-via-mirror with an EEXIST mid-walk.
+    // uppercase too would let a merge-planted `AA..` and a real `aa..` coexist on
+    // Linux but COLLIDE on a case-insensitive filesystem (APFS/NTFS).
     !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -48,11 +47,10 @@ pub(super) fn is_safe_doc_path(path: &str) -> bool {
     !path.contains(|c: char| c.is_control() || records::is_spoofy_format_char(c))
 }
 
-/// Reject a path that is a symlink, used to guard the INTERMEDIATE directories of an
-/// untrusted import mirror (`manifest/`, `volume/`, `vol.<p>/`). `read_capped`/
-/// `read_bounded` apply O_NOFOLLOW to the final component only, so without this a
-/// symlinked parent directory could still redirect a blob/manifest read outside the
-/// mirror. A non-existent path is fine here (the subsequent read fails on its own).
+/// Reject a path that is a symlink: the root guard for a directory the app is about to
+/// write plaintext or a backup into (`create_dir_all` and `harden_dir` both follow a
+/// symlink, so without this a planted one would redirect the write). A non-existent path
+/// is fine here.
 pub fn reject_symlink_dir(path: &Path) -> Result<(), VaultError> {
     if let Ok(meta) = fs::symlink_metadata(path)
         && meta.file_type().is_symlink()
@@ -69,13 +67,9 @@ pub fn reject_symlink_dir(path: &Path) -> Result<(), VaultError> {
 /// under an export root. Each `/`-component of the virtual path is re-cleaned defense-in-depth
 /// (drop empty / `.` / `..` / `\\` / `:` / NUL components; neutralize control+bidi spoof chars and
 /// Windows reserved device names; strip trailing dots/spaces) so the result can NEVER escape the
-/// root. A degenerate path (no usable component) falls back to `<id>.bin`. Shared by
-/// `export_document_into` and `export_tree`'s `documents/` view. (The desktop `extract` CLI has
-/// its own equivalent `safe_relative_path`.)
-/// `pub` so the desktop `extract` CLI's own component sanitizer can be asserted to AGREE with
-/// this one (audit 2026-07-25 round 2 found the two had silently drifted). Not part of the
-/// storage contract — callers outside the exporters should not need it.
-pub fn doc_tree_relpath(virtual_path: &str, id: &str) -> PathBuf {
+/// root. A degenerate path (no usable component) falls back to `<id>.bin`. Used by
+/// `export_document_into`.
+pub(crate) fn doc_tree_relpath(virtual_path: &str, id: &str) -> PathBuf {
     let mut rel = PathBuf::new();
     for part in virtual_path.split('/') {
         let p = part.trim();

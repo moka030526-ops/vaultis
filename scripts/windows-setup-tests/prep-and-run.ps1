@@ -53,11 +53,14 @@ $Desktop = [Environment]::GetFolderPath('Desktop')
 # Checked after EVERY run, not once at the end: an upgrade that leaves a working install
 # is the whole point of run 2, and checking only afterwards cannot say which run broke.
 function Test-Installed([int]$Run) {
-    foreach ($Exe in 'vaultis-gui.exe', 'vaultis.exe') {
+    foreach ($Exe in 'vaultis-gui.exe') {
         $Path = Join-Path $InstallDir $Exe
         if (Test-Path -LiteralPath $Path) { Write-Step "  run ${Run}: installed $Exe" }
         else { $Failures.Add("run ${Run}: not installed: $Path") }
     }
+    # The console vaultis.exe is retired: an upgrade must remove the old one.
+    $Retired = Join-Path $InstallDir 'vaultis.exe'
+    if (Test-Path -LiteralPath $Retired) { $Failures.Add("run ${Run}: the retired vaultis.exe is still installed") }
 
     # The point of the whole exercise: two working shortcuts on the desktop.
     $Shell = New-Object -ComObject WScript.Shell

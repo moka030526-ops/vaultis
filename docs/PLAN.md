@@ -3,6 +3,11 @@
 _Status: COMPLETE (all phases landed on `main`). Authoritative spec + execution
 history for the storage-layer redesign. Author/owner: Michael. Created 2026-06-14._
 
+> **2026-12-13 — the command-line program this plan specifies (§8, §13.8, Phase 5) has
+> since been removed**, with the export facilities only it used. What it did is in the
+> app or gone; see `IMPLEMENTATION.md` §7 and `DESIGN.md` §6.3. The plan below is the
+> historical record.
+
 ## ▶ Execution progress
 
 - ✅ **Phase 1** — quick wins (commit `d587200`): Zeroizing passwords, arboard

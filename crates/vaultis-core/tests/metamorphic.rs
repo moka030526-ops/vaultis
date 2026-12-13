@@ -380,64 +380,7 @@ fn random_operation_sequences_keep_the_vault_openable() {
     }
 }
 
-// --- Property 6: export_tree → import_tree round-trips records AND documents -
-
-#[test]
-fn export_import_tree_round_trips_records_and_docs() {
-    for seed in 0..40u64 {
-        let mut rng = Rng::new(6_000_000 + seed);
-        let dir = tmp_dir("rti");
-        let path = dir.join("vault.pmv");
-        let srcfile = dir.join("src.bin");
-
-        // Build a vault with random records + a few referenced documents (distinct bytes).
-        let mut docs: Vec<(String, Vec<u8>)> = Vec::new();
-        let acc_keys;
-        let ast_keys;
-        {
-            let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
-            for i in 0..rng.below(8) {
-                let mut a = rand_account(&mut rng, i);
-                a.account_type = rng.pick(ATYPES).into();
-                v.vault.accounts.push(a);
-            }
-            for i in 0..rng.below(8) {
-                v.vault.assets.push(rand_asset(&mut rng, i));
-            }
-            for d in 0..rng.below(5) {
-                let body: Vec<u8> = (0..(8 + rng.below(40))).map(|k| (d as u8).wrapping_add(k as u8)).collect();
-                std::fs::write(&srcfile, &body).unwrap();
-                let id = v.add_document("/w", "d.txt", &srcfile).unwrap();
-                let mut gd = records::GeneralDocument::new().unwrap();
-                gd.file = Some(id.clone());
-                v.vault.general_documents.push(gd);
-                docs.push((id, body));
-            }
-            v.save().unwrap();
-            acc_keys = v.vault.accounts.iter().map(|a| (a.id.clone(), a.account_type.clone(), a.owner.clone(), a.updated_at)).collect::<Vec<_>>();
-            ast_keys = v.vault.assets.iter().map(|a| (a.id.clone(), a.kind.clone(), a.asset_type.clone(), a.updated_at)).collect::<Vec<_>>();
-        }
-
-        // Decrypt to a plaintext mirror, then re-encrypt into a brand-new vault (new passwords).
-        let mirror = dir.join("mirror");
-        OpenVault::export_tree(&path, b"a", b"b", &mirror).unwrap();
-        let dest = dir.join("dest").join("vault.pmv");
-        let v2 = OpenVault::import_tree(&mirror, &dest, b"c", b"d", fast()).unwrap();
-
-        // Records survive identically.
-        let acc2 = v2.vault.accounts.iter().map(|a| (a.id.clone(), a.account_type.clone(), a.owner.clone(), a.updated_at)).collect::<Vec<_>>();
-        let ast2 = v2.vault.assets.iter().map(|a| (a.id.clone(), a.kind.clone(), a.asset_type.clone(), a.updated_at)).collect::<Vec<_>>();
-        assert_eq!(acc2, acc_keys, "seed {seed}: accounts changed across export/import");
-        assert_eq!(ast2, ast_keys, "seed {seed}: assets changed across export/import");
-        // Every document survives byte-for-byte under the NEW key.
-        for (id, body) in &docs {
-            assert_eq!(&**v2.read_document(id).unwrap(), &body[..], "seed {seed}: doc {id} changed across round-trip");
-        }
-        std::fs::remove_dir_all(&dir).ok();
-    }
-}
-
-// --- Property 7: merging two SOURCES is order-independent (confluence) --------
+// --- Property 6: merging two SOURCES is order-independent (confluence) --------
 //
 // The additive recency merge must converge regardless of which source is pulled first
 // (its core CRDT-like guarantee). Every other test applies only ONE source per merge,
@@ -512,7 +455,7 @@ fn merge_two_account_sources_is_order_independent() {
     }
 }
 
-// --- Property 8: merge is correct across ALL SEVEN collections (differential) -
+// --- Property 7: merge is correct across ALL SEVEN collections (differential) -
 //
 // Property 3 only populates `accounts`; apply_merge_from fans out over seven collections
 // with per-kind `docs_of` closures. A collection dropped from the fan-out, or a
