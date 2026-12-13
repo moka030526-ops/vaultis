@@ -896,6 +896,7 @@ trade-off as it actually stands today.
 ## Development
 
 ```bash
+scripts/test.sh                         # every CI test configuration, side by side (needs cargo-nextest)
 cargo test                              # unit + integration + property tests
 cargo test --features fault-injection   # + crash / full-disk recovery tests
 cargo clippy --all-targets --all-features -- -D warnings   # lints

@@ -14,8 +14,8 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  test:
-    name: test + clippy
+  clippy:
+    name: clippy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -32,27 +32,65 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - name: Test (default)
-        run: cargo test --workspace --all-targets
-      - name: Test (shipped mobile / static-musl feature set)
-        # Every other test step is `--workspace`, which UNIFIES features across the
-        # workspace and so switches `mlock` + `single-writer-lock` back on via the
-        # desktop crate — meaning the configuration the phone and the static musl
-        # binary actually ship was never executed. Under resolver v2 a `-p` build does
-        # not unify, so these two run the real thing. This gap hid a test that failed
-        # outright without the lock feature.
+
+  test:
+    # One job per configuration, side by side; `scripts/test.sh` runs the same set
+    # locally. nextest (https://nexte.st) runs every test in its own process, with all
+    # of a configuration's test binaries in one pool, so a configuration takes about as
+    # long as its slowest test. Its `ci` profile is in .config/nextest.toml.
+    name: test (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      # Report every configuration that fails, not only the first.
+      fail-fast: false
+      matrix:
+        include:
+          - id: default
+            name: default
+            run: cargo nextest run --workspace --all-targets
+          # The other configurations build the desktop crate too, which UNIFIES features
+          # across the workspace and so switches `mlock` + `single-writer-lock` back on —
+          # meaning the configuration the phone and the static musl binary actually ship
+          # was never executed. Under resolver v2 a `-p` build does not unify, so these
+          # two run the real thing. This gap hid a test that failed outright without the
+          # lock feature.
+          - id: mobile
+            name: shipped mobile / static-musl feature set
+            run: |
+              cargo nextest run -p vaultis-core --no-default-features
+              cargo nextest run -p vaultis-ffi
+          # fault-injection lives on vaultis-core; the desktop crate forwards it so the
+          # `__crashop` binary + tests/crash_recovery.rs exercise the real fault points.
+          - id: fault
+            name: fault-injection — crash / full-disk recovery
+            run: cargo nextest run -p vaultis-core -p vaultis --features vaultis/fault-injection
+          # The release profile flips on integer overflow-checks (root Cargo.toml) and
+          # strips symbols; run the suite in release so release-only behavior can't
+          # silently diverge from the debug builds CI otherwise relies on.
+          - id: release
+            name: release — overflow-checks on, stripped
+            run: cargo nextest run --workspace --release
+    steps:
+      - uses: actions/checkout@v5
+      # eframe/arboard link X11/xcb/xkb libs on Linux even though the tests never open
+      # a window, so the test binaries need these to LINK.
+      - name: Install GUI link deps
         run: |
-          cargo test -p vaultis-core --no-default-features
-          cargo test -p vaultis-ffi
-      - name: Test (fault-injection — crash / full-disk recovery)
-        # fault-injection lives on vaultis-core; the desktop crate forwards it so the
-        # `__crashop` binary + tests/crash_recovery.rs exercise the real fault points.
-        run: cargo test -p vaultis-core -p vaultis --features vaultis/fault-injection
-      - name: Test (release — overflow-checks on, stripped)
-        # The release profile flips on integer overflow-checks (root Cargo.toml) and
-        # strips symbols; run the suite in release so release-only behavior can't
-        # silently diverge from the debug builds CI otherwise relies on.
-        run: cargo test --workspace --release
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxkbcommon-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # One cache per configuration: each builds with its own features or profile.
+          key: ${{ matrix.id }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Test (${{ matrix.name }})
+        run: ${{ matrix.run }}
+        env:
+          NEXTEST_PROFILE: ci
 
   audit:
     name: supply chain (cargo-audit + cargo-deny)
@@ -125,7 +163,9 @@ jobs:
       - name: Clippy (deny warnings)
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       # --no-fail-fast: a failure in one test binary must not hide the next platform
-      # difference behind it.
+      # difference behind it. Plain `cargo test` on purpose: the Linux jobs use nextest's
+      # process per test, so this is the one run where tests share a process, as they do
+      # for anyone running `cargo test` locally.
       - name: Test
         run: cargo test --workspace --all-targets --no-fail-fast
       # The bundle the release ships, built for this runner's architecture only and

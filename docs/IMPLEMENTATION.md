@@ -627,6 +627,7 @@ even on error/panic.
 
 ```bash
 cargo build --release                         # both binaries, GUI included
+scripts/test.sh                               # every CI test configuration, side by side (nextest)
 cargo test                                    # unit + integration + property (proptest) tests
 cargo clippy --all-targets --all-features -- -D warnings   # lints, kept clean
 cargo check --target x86_64-pc-windows-gnu    # Windows portability
@@ -652,12 +653,15 @@ mutation testing + fuzzing + supply-chain) is written up in
 [`HARDENING.md`](HARDENING.md).
 
 **Continuous integration.** `.github/workflows/ci.yml` re-runs all of the above on
-every push to `main` and every pull request, across four jobs: `test` (clippy with
-`-D warnings`, then `cargo test --all-targets` and `cargo test --features
-fault-injection`), `audit` (`cargo audit`), `windows-cross` (`cargo check
---target x86_64-pc-windows-gnu`), and `fuzz-smoke` (`cargo fuzz build` plus a 30 s
-run of each parser target). This turns the one-time verification above into a standing
-guarantee — the crash-safety and portability properties cannot silently regress.
+every push to `main` and every pull request, in parallel jobs: `clippy` (`-D warnings`,
+all targets and features); `test`, one job per configuration (default, the shipped
+mobile/static-musl feature set, fault-injection, release), each under cargo-nextest,
+which runs every test in its own process (`scripts/test.sh` runs the same set
+locally); the supply-chain check (`cargo audit` + `cargo deny`); a real Windows build;
+the macOS suite and app bundle; `fuzz-smoke` (`cargo fuzz build` plus a short run of
+each parser target); informational coverage; and the Android APK build. This turns
+the one-time verification above into a standing guarantee — the crash-safety and
+portability properties cannot silently regress.
 
 **Data-race check (ThreadSanitizer).** The single cross-thread hand-off — the detached
 focus accept loop sharing the `egui::Context` with the render thread — was exercised

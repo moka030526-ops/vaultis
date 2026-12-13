@@ -19,3 +19,15 @@ strip = true
 # a missed overflow panics (fail-closed) instead of silently wrapping in shipped
 # builds. Verified by the CI release-build step.
 overflow-checks = true
+
+[profile.dev]
+# Tests build in this profile (`test` inherits it), so it sets the suite's speed. At
+# opt-level 0 the 64 MiB-document tests took up to 43 s each, most of it in RustCrypto's
+# generic AEAD code, which is compiled inside the crate that calls it, at that crate's
+# level. Level 1 here and 2 for dependencies cut the suite from ~294 s of test time to
+# ~24 s. Debug assertions and overflow checks are separate settings and stay on;
+# release builds are not affected.
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

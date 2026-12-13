@@ -1,0 +1,14 @@
+# Settings for `cargo nextest run` (https://nexte.st), the runner CI and
+# scripts/test.sh use. nextest runs every test in its own process, with all test
+# binaries' tests in one shared pool, so a run takes about as long as its slowest
+# test; `cargo test` runs the binaries one after another. nextest does not run
+# doctests; the workspace has none (`cargo test --doc` would run any added later).
+
+[profile.default]
+# Report a test that has become a new long pole (the slowest takes ~3 s); never kill it.
+slow-timeout = { period = "30s" }
+
+[profile.ci]
+# Report every failure, not only the first, and stop a hung test after 10 minutes.
+fail-fast = false
+slow-timeout = { period = "60s", terminate-after = 10 }

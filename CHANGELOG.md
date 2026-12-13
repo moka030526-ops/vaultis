@@ -14,6 +14,12 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ### Changed
 
+- **The test suite runs about ten times faster.** Tests now build with optimization: at
+  opt-level 0 the 64 MiB-document tests took up to 43 s each, almost all of it in the
+  encryption code. They run under cargo-nextest, one process per test, and CI runs its
+  four test configurations as parallel jobs instead of one after another;
+  `scripts/test.sh` runs the same set locally. On a 12-core machine a full run went from
+  49 s to 4 s. Release builds are unaffected.
 - **Less code, same behavior.** Bounded file reads, temp-file names, directory
   permissions and fsync, the timestamp format shared by the desktop and phone apps, the
   export file-naming rule, and the way sync and update-from add record types to the
