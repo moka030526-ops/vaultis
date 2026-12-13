@@ -98,6 +98,13 @@ tamper matrix, and full-crate mutation testing) on top of the static review.
   stage alone accounts for all three copies and no later stage adds any. Both controls hold
   (a live secret is found; the harness leaks nothing of its own). Reproduced independently
   under **AddressSanitizer and ThreadSanitizer**, so it is not one tool's artifact.
+* **The count depends on the build profile.** "Three" was measured with the test build at
+  opt-level 0. Since 2026-12-13 the dev profile, which the tests build in, is opt-level 1,
+  and ASan finds **2** at the `kdf` stage (with `hold` at 3 / 2). The same commit rebuilt at
+  opt-level 0 gives 3 again, so the difference comes from the optimizer and not from the
+  code ([`AUDIT_2026-12-13_round2_deep.md`](AUDIT_2026-12-13_round2_deep.md)). A change in
+  this number alone is not evidence of a fix: compare like with like, by re-running with
+  `--config 'profile.dev.opt-level=0' --config 'profile.dev.package."*".opt-level=0'`.
 * **Why it is Low:** reading it requires local process-memory access, which
   `THREAT_MODEL.md` already places out of scope, and it is the same class as F-1 above. In
   an ordinary build the copies are overwritten by later allocations within moments — they
