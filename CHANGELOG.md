@@ -12,6 +12,18 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Compact the vault from the app.** Configuration → *Compact the vault*, in edit mode,
+  removes the leftover encrypted blocks that replaced and deleted documents leave in the
+  archive, and trims edit history, all of it or everything before a date. Both used to
+  need the command-line tool. They matter for privacy as well as size: a leftover block
+  still holds the old document, and the history keeps every earlier value, old passwords
+  included. *Preview* shows what would be freed. *Compact now…* asks for confirmation,
+  backs up to the Backup destination first unless you untick that, and refuses while a
+  form has unsaved edits. If compacting fails, the app returns to the unlock screen
+  instead of carrying on with a session that might not match the disk.
+
 ### Changed
 
 - **The test suite runs about ten times faster.** Tests now build with optimization: at

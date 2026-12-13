@@ -575,7 +575,7 @@ pub(crate) const TOPICS: &[Topic] = &[
                     "You were uploading a document",
                     "The document is either fully there or not there at all. An interrupted upload \
                      can leave an unused encrypted block behind — it wastes a little space and \
-                     nothing else, and the `compact` tool reclaims it. See “Keeping the vault small”.",
+                     nothing else, and compacting reclaims it. See “Keeping the vault small”.",
                 ),
                 (
                     "You were updating from another vault",
@@ -1285,10 +1285,11 @@ pub(crate) const TOPICS: &[Topic] = &[
                  glance before you trust an old credential enough to actually use it.",
             ),
             Block::Note(
-                "History accumulates over time and slowly makes the vault file larger. The \
-                 command-line `compact` tool can trim it — either all of it, or everything before a \
-                 date you choose — once that starts to matter; the vault-level audit log itself is \
-                 always kept regardless. See “Keeping the vault small”.",
+                "History accumulates over time and slowly makes the vault file larger. It also \
+                 keeps every earlier value, old passwords included: they are hidden on screen but \
+                 still inside the vault. Compacting can trim it — either all of it, or everything \
+                 before a date you choose; the vault-level audit log itself is always kept. See \
+                 “Keeping the vault small”.",
             ),
         ],
     },
@@ -1425,7 +1426,7 @@ pub(crate) const TOPICS: &[Topic] = &[
         id: "maintenance",
         section: "Settings & maintenance",
         title: "Keeping the vault small",
-        blurb: "Two reasons the vault file slowly grows over time, and the command-line tool that shrinks it back down.",
+        blurb: "Two reasons the vault file slowly grows over time, and how compacting shrinks it back down.",
         body: &[
             Block::P("Two things make the vault grow larger than what it actually holds, over time:"),
             Block::Bullets(&[
@@ -1434,19 +1435,24 @@ pub(crate) const TOPICS: &[Topic] = &[
                  encrypted blocks sitting inside the archive rather than instantly rewriting the \
                  whole volume just for that one change.",
             ]),
-            Block::P("The `compact` command reclaims both of these. It is a command-line-only operation because it has to rewrite the entire vault:"),
+            Block::P("Both matter for privacy as well as size. A leftover block still holds the old \
+                 document, encrypted: anyone with both passwords and a copy of the files could \
+                 recover it. And the history keeps every earlier value, old passwords included."),
+            Block::P("Compacting reclaims both. It is in Configuration → “Compact the vault”, in edit \
+                 mode, because it rewrites the whole vault:"),
             Block::Rows(&[
-                ("vaultis compact [DIR] --volume", "Re-packs the document archive from scratch, dropping the leftover blocks."),
-                ("vaultis compact [DIR] --json --history-all", "Drops ALL recorded edit history, for every record."),
-                ("vaultis compact [DIR] --json --history-before YYYY-MM-DD", "Keeps history from that date onward only, discarding anything older."),
-                ("--dry-run", "Reports exactly what would be reclaimed, without actually changing anything."),
+                ("Remove leftover document blocks", "Re-packs the document archive from scratch, dropping the leftover blocks."),
+                ("Trim edit history → All of it", "Drops ALL recorded edit history, for every record."),
+                ("Trim edit history → Older than", "Keeps history from that date (YYYY-MM-DD, UTC) onward, discarding anything older."),
+                ("Preview", "Reports exactly what would be reclaimed, without changing anything."),
+                ("Compact now…", "Asks you to confirm, then compacts. It cannot be undone."),
             ]),
             Block::Note(
-                "Compaction backs the vault up first automatically by default, and is crash-safe \
-                 the same way saves are: an interruption partway through leaves you with either \
-                 the old vault or the fully compacted one, never a half-finished mixture. The \
-                 vault-level audit log itself is always preserved regardless of any of these \
-                 options.",
+                "Compacting backs the vault up first, to the Backup destination, unless you untick \
+                 “Back up first”. It is crash-safe the same way saves are: an interruption \
+                 partway through leaves you with either the old vault or the fully compacted \
+                 one, never a half-finished mixture. Save or discard any open edit first. The \
+                 vault-level audit log is always kept, whatever you choose.",
             ),
         ],
     },

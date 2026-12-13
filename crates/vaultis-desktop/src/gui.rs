@@ -299,6 +299,8 @@ struct GuiApp {
     /// reset before Apply and the control would be dead). Re-seeded from the vault
     /// each time the Config screen is opened.
     cfg_redundancy: u32,
+    /// The Config screen's "Compact the vault" choices, kept across frames.
+    compact: config::CompactForm,
     // Shared document-attach input buffers. The storage location is auto-derived
     // ([<owner-initials>/]<root>[/<group>][/subfolder], timestamp folded into the
     // filename as <ts>_<file>); the user controls only the optional subfolder and the
@@ -481,6 +483,7 @@ impl GuiApp {
             backup_dest,
             cfg_volume_size: String::new(),
             cfg_redundancy: 0,
+            compact: config::CompactForm::default(),
             doc_subfolder: String::new(),
             doc_filename: String::new(),
             doc_source: String::new(),
@@ -630,9 +633,14 @@ impl GuiApp {
     /// you click away" help-text warning into a live indicator instead: see
     /// `ui_top_level` around the status panel.
     fn has_unsaved_edits(&self) -> bool {
+        self.has_unsaved_edits_in(self.tab)
+    }
+
+    /// [`Self::has_unsaved_edits`] for any tab's form, not only the one on show.
+    fn has_unsaved_edits_in(&self, tab: Tab) -> bool {
         let Some(ov) = self.vault.as_ref() else { return false };
         let v = &ov.vault;
-        match self.tab {
+        match tab {
             Tab::Urgent => {
                 self.edit_urgent.as_ref().is_some_and(|r| v.urgent.iter().find(|s| s.id == r.id) != Some(r))
             }
@@ -785,6 +793,7 @@ impl GuiApp {
             // the combo reflects the current value (and its selection survives across
             // frames until Apply).
             self.cfg_redundancy = self.vault_ref().redundancy();
+            self.compact.armed = false;
             self.screen = Screen::Config;
         }
         if go_passwords {

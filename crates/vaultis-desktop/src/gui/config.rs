@@ -11,6 +11,7 @@ impl GuiApp {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
             if ui.button("⬅ Back").clicked() {
+                self.compact.armed = false;
                 self.screen = Screen::Main;
             }
             ui.add_space(4.0);
@@ -58,6 +59,10 @@ impl GuiApp {
         let mut set_redundancy = false;
         let mut start_merge = false;
         let mut sync_types = false;
+        let mut compact_preview = false;
+        let mut compact_arm = false;
+        let mut compact_go = false;
+        let mut compact_cancel = false;
         // Deferred DELETE actions: which category the user clicked × on (handled after
         // the render closures, same borrow-discipline as the add_* flags).
         let mut remove_asset: Option<String> = None;
@@ -332,6 +337,65 @@ impl GuiApp {
 
                 ui.add_space(16.0);
                 ui.separator();
+                config_heading(ui, "Compact the vault");
+                ui.label(
+                    egui::RichText::new(
+                        "Frees space for good. A replaced or deleted document leaves its old \
+                         encrypted blocks in the archive, where anyone with both passwords and a \
+                         copy of the files could still recover it; removing them ends that. Each \
+                         record's edit history keeps every earlier value, old passwords included; \
+                         trimming it removes them from the vault. The vault's own audit log is \
+                         always kept. An interruption leaves either the old vault or the \
+                         compacted one.",
+                    )
+                    .weak(),
+                );
+                ui.checkbox(&mut self.compact.volume, "Remove leftover document blocks");
+                ui.checkbox(&mut self.compact.history, "Trim edit history");
+                if self.compact.history {
+                    ui.horizontal(|ui| {
+                        ui.add_space(24.0);
+                        ui.radio_value(&mut self.compact.history_all, true, "All of it");
+                        ui.radio_value(&mut self.compact.history_all, false, "Older than");
+                        ui.add_enabled(
+                            !self.compact.history_all,
+                            egui::TextEdit::singleline(&mut self.compact.before)
+                                .hint_text("YYYY-MM-DD")
+                                .desired_width(fit(ui, 120.0)),
+                        );
+                    });
+                }
+                ui.checkbox(&mut self.compact.backup_first, "Back up first, to the Backup destination above");
+                ui.horizontal(|ui| {
+                    if ui.button("Preview").clicked() {
+                        compact_preview = true;
+                    }
+                    if ui.button("Compact now…").clicked() {
+                        compact_arm = true;
+                    }
+                });
+                if self.compact.armed {
+                    let backup = if self.compact.backup_first {
+                        "A backup of the encrypted vault is made first."
+                    } else {
+                        "No backup will be made."
+                    };
+                    ui.colored_label(
+                        egui::Color32::from_rgb(0xC0, 0x30, 0x30),
+                        format!("Compacting cannot be undone. {backup}"),
+                    );
+                    ui.horizontal(|ui| {
+                        if ui.button("Compact").clicked() {
+                            compact_go = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            compact_cancel = true;
+                        }
+                    });
+                }
+
+                ui.add_space(16.0);
+                ui.separator();
                 config_heading(ui, "Vault file redundancy (advanced)");
                 ui.label(
                     egui::RichText::new(
@@ -543,6 +607,26 @@ impl GuiApp {
                 Err(e) => self.fail(format!("Sync failed: {e}")),
             }
         }
+        if compact_cancel {
+            self.compact.armed = false;
+        }
+        if compact_preview || compact_arm || compact_go {
+            match self.compact_options() {
+                Err(msg) => {
+                    self.compact.armed = false;
+                    self.refuse(msg);
+                }
+                Ok(opts) if compact_preview => {
+                    let report = self.vault_ref().compact_dry_run(&opts);
+                    self.status = compact_summary(&report, &opts, true);
+                }
+                Ok(_) if compact_arm => self.compact.armed = true,
+                Ok(opts) => {
+                    self.compact.armed = false;
+                    self.run_compaction(opts);
+                }
+            }
+        }
 
         if !self.status.is_empty() {
             ui.separator();
@@ -555,6 +639,167 @@ impl GuiApp {
             ui.label(text);
         }
     }
+}
+
+/// The "Compact the vault" form. Removing leftover document blocks is on by default:
+/// it changes nothing a user can see. Trimming history is opt-in, since it removes the
+/// edit trail.
+pub(super) struct CompactForm {
+    pub(super) volume: bool,
+    pub(super) history: bool,
+    /// Trim all history, or only entries older than `before` (a UTC date).
+    pub(super) history_all: bool,
+    pub(super) before: String,
+    pub(super) backup_first: bool,
+    /// "Compact now…" was clicked and the confirmation row is showing.
+    pub(super) armed: bool,
+}
+
+impl Default for CompactForm {
+    fn default() -> Self {
+        CompactForm {
+            volume: true,
+            history: false,
+            history_all: true,
+            before: String::new(),
+            backup_first: true,
+            armed: false,
+        }
+    }
+}
+
+/// The tabs whose forms hold an edit buffer, with the names the tab bar shows.
+const EDIT_TABS: [(Tab, &str); 9] = [
+    (Tab::Urgent, "Urgent"),
+    (Tab::Instructions, "Instructions"),
+    (Tab::TrustWill, "Trust and Will"),
+    (Tab::Assets, "Assets and Liabilities"),
+    (Tab::Accounts, "Accounts"),
+    (Tab::RealEstate, "Real Estate"),
+    (Tab::Taxes, "Taxes"),
+    (Tab::GeneralDocuments, "General Documents"),
+    (Tab::Zakat, "Zakat"),
+];
+
+impl GuiApp {
+    /// The compaction form's choices as core options, or why they cannot run.
+    pub(super) fn compact_options(&self) -> Result<vault::CompactOptions, String> {
+        let f = &self.compact;
+        if !f.volume && !f.history {
+            return Err("Choose what to compact: leftover document blocks, edit history, or both.".into());
+        }
+        let history_cutoff = if f.history && !f.history_all {
+            Some(records::parse_ymd_utc(f.before.trim()).ok_or("Enter the history cutoff as a date, YYYY-MM-DD.")?)
+        } else {
+            None
+        };
+        Ok(vault::CompactOptions {
+            volume: f.volume,
+            json: f.history,
+            history_cutoff,
+            drop_all_history: f.history && f.history_all,
+        })
+    }
+
+    /// Compact the open vault. Refused while any form holds unsaved edits: the rewrite
+    /// changes every record's history underneath the forms, and Zakat's Save writes its
+    /// whole table back. Skipped when there is nothing to reclaim. Backs up first unless
+    /// the user opted out, through this session's own handle, which already holds the
+    /// write lock.
+    pub(super) fn run_compaction(&mut self, opts: vault::CompactOptions) {
+        if let Some((_, name)) = EDIT_TABS.into_iter().find(|(tab, _)| self.has_unsaved_edits_in(*tab)) {
+            self.refuse(format!("Save or discard the open edit on the {name} tab before compacting."));
+            return;
+        }
+        let pre = self.vault_ref().compact_dry_run(&opts);
+        if pre.bytes_reclaimed == 0 && pre.history_removed == 0 {
+            self.status = "Nothing to compact: no leftover document blocks and no history to trim.".into();
+            return;
+        }
+        let mut backup = None;
+        if self.compact.backup_first {
+            let dest = records::unquote_path(&self.backup_dest).to_string();
+            if dest.is_empty() {
+                self.refuse("Enter a backup destination under Backup, or untick “Back up first”.");
+                return;
+            }
+            let vault_dir = self.path.parent().unwrap_or(Path::new("."));
+            if crate::dest_inside(vault_dir, Path::new(&dest)) {
+                self.refuse("The backup destination must be outside the vault folder.");
+                return;
+            }
+            match self.vault_ref().backup(Path::new(&dest)) {
+                Ok(p) => backup = Some(p),
+                Err(e) => {
+                    self.fail(format!("Backup failed, so nothing was compacted: {e}"));
+                    return;
+                }
+            }
+        }
+        match self.vault.as_mut().expect("vault open on config").compact(&opts) {
+            Ok(report) => {
+                let mut msg = compact_summary(&report, &opts, false);
+                if let Some(p) = &backup {
+                    msg.push_str(&format!(" Backup: {}", p.display()));
+                }
+                self.status = msg;
+                // No form held unsaved edits, so re-reading every buffer loses nothing and
+                // brings each one's history in line with the trimmed vault.
+                for (tab, _) in EDIT_TABS {
+                    self.sync_edit_buffer(tab);
+                }
+            }
+            Err(e) => {
+                // As after an interrupted password change or update: the handle may be
+                // poisoned, or hold a history trim that never reached the disk. Drop it,
+                // releasing the lock, and unlock again, which finishes or discards any
+                // staged rewrite.
+                self.vault = None;
+                self.auth_mode = AuthMode::Unlock;
+                self.screen = Screen::Auth;
+                self.wipe_passwords();
+                self.auth_error = Some(format!("Compacting was interrupted: {e}. Unlock again to recover."));
+            }
+        }
+    }
+}
+
+/// One status line for a compaction preview (`dry`) or result.
+fn compact_summary(r: &vault::CompactReport, opts: &vault::CompactOptions, dry: bool) -> String {
+    let mut parts = Vec::new();
+    if opts.volume {
+        parts.push(if dry {
+            format!("would free {} of leftover document data", size_text(r.bytes_reclaimed))
+        } else {
+            format!(
+                "freed {} of leftover document data ({} → {} partitions)",
+                size_text(r.bytes_reclaimed),
+                r.partitions_before,
+                r.partitions_after
+            )
+        });
+    }
+    if opts.json {
+        let verb = if dry { "would remove" } else { "removed" };
+        parts.push(format!("{verb} {} history entries", r.history_removed));
+    }
+    let lead = if dry { "Compacting" } else { "Compacted:" };
+    format!("{lead} {}.", parts.join(" and "))
+}
+
+/// A byte count as people read it: 0 bytes, 900 bytes, 12.3 KiB, 4.0 MiB, 1.2 GiB.
+fn size_text(bytes: u64) -> String {
+    const UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
+    if bytes < 1024 {
+        return format!("{bytes} bytes");
+    }
+    let mut value = bytes as f64 / 1024.0;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 /// A Config-screen section heading: accent-colored, with the vertical rhythm that

@@ -44,7 +44,12 @@ impl OpenVault {
             // (which bumps the generation). The volume is untouched.
             records::compact_history(&mut self.vault, opts.history_cutoff, opts.drop_all_history);
             self.vault.audit.push(Change::new("compacted", detail));
-            self.save()?;
+            if let Err(e) = self.save() {
+                // The trim now exists only in memory. Poison the handle, as a failed merge
+                // does, so no later save can commit a compaction its caller saw fail.
+                self.read_only = true;
+                return Err(e);
+            }
         }
 
         Ok(CompactReport {

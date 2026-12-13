@@ -3267,3 +3267,217 @@ fn safety_copy_all_vaults_copies_every_vault_under_the_root_including_the_open_o
     drop(app);
     std::fs::remove_dir_all(&root).ok();
 }
+
+// --- Compacting from the Config screen --------------------------------------------------
+
+/// An unlocked, writable app whose vault holds one live document and `garbage` dead ones
+/// (added, then removed: the manifest entry goes, the encrypted frame stays), plus one
+/// account edited once, so it has two history entries.
+fn app_with_garbage(tag: &str, garbage: usize) -> (GuiApp, std::path::PathBuf, String) {
+    let (mut app, path) = app_unlocked(tag);
+    let src = path.parent().unwrap().join("src.bin");
+    std::fs::write(&src, vec![7u8; 4096]).unwrap();
+    let ov = app.vault.as_mut().unwrap();
+    let keep = ov.add_document("/keep", "keep.bin", &src).unwrap();
+    let mut tw = records::TrustWill::new().unwrap();
+    tw.file = Some(keep.clone());
+    records::upsert(&mut ov.vault.trust_wills, tw);
+    for i in 0..garbage {
+        let id = ov.add_document("/g", &format!("g{i}.bin"), &src).unwrap();
+        ov.remove_document(&id).unwrap();
+    }
+    let mut a = records::Account::new().unwrap();
+    a.username = "u".into();
+    a.password = "old-password".into();
+    records::upsert(&mut ov.vault.accounts, a.clone());
+    a.password = "new-password".into();
+    records::upsert(&mut ov.vault.accounts, a);
+    ov.save().unwrap();
+    std::fs::remove_file(&src).unwrap();
+    app.screen = Screen::Config;
+    (app, path, keep)
+}
+
+#[test]
+fn compacting_backs_up_first_then_frees_the_leftover_blocks() {
+    let (mut app, path, keep) = app_with_garbage("compact-vol", 3);
+    let backups = export_out(&path, "backups");
+    app.backup_dest = backups.display().to_string();
+    let opts = app.compact_options().unwrap();
+    assert!(opts.volume && !opts.json, "the defaults remove leftover blocks only");
+    assert!(app.vault_ref().compact_dry_run(&opts).bytes_reclaimed > 0);
+
+    app.run_compaction(opts);
+
+    assert!(app.status.starts_with("Compacted: freed"), "status: {}", app.status);
+    assert!(app.status.contains("Backup:"), "the status names the backup: {}", app.status);
+    let made: Vec<_> = std::fs::read_dir(&backups).unwrap().flatten().collect();
+    assert_eq!(made.len(), 1, "one backup, taken before the rewrite");
+    assert!(made[0].path().join("vault.pmv").exists());
+    let ov = app.vault.as_ref().expect("the session stays open");
+    assert_eq!(ov.compact_dry_run(&opts).bytes_reclaimed, 0, "nothing left to free");
+    assert_eq!(&**ov.read_document(&keep).unwrap(), &[7u8; 4096][..], "the live document survives");
+    assert_eq!(ov.vault.accounts[0].history.len(), 2, "history is untouched unless asked");
+    app.vault = None;
+    let re = OpenVault::open(path.clone(), b"a", b"b").expect("the compacted vault reopens");
+    assert_eq!(&**re.read_document(&keep).unwrap(), &[7u8; 4096][..]);
+    cleanup(&path);
+}
+
+#[test]
+fn trimming_history_removes_old_passwords_and_refreshes_the_open_form() {
+    let (mut app, path, _) = app_with_garbage("compact-hist", 0);
+    app.tab = Tab::Accounts;
+    app.edit_account = Some(app.vault_ref().vault.accounts[0].clone());
+    assert!(!app.has_unsaved_edits(), "the form holds the saved record");
+    app.compact.volume = false;
+    app.compact.history = true;
+    app.compact.backup_first = false;
+
+    let opts = app.compact_options().unwrap();
+    app.run_compaction(opts);
+
+    // The account's two entries and the trust/will's one.
+    assert!(app.status.contains("removed 3 history entries"), "status: {}", app.status);
+    let saved = &app.vault_ref().vault.accounts[0];
+    assert!(saved.history.is_empty());
+    assert_eq!(app.edit_account.as_ref(), Some(saved), "the form was re-read, so it is not 'unsaved'");
+    assert!(!app.has_unsaved_edits());
+    app.vault = None;
+    let re = OpenVault::open(path.clone(), b"a", b"b").unwrap();
+    assert!(re.vault.accounts[0].history.iter().all(|c| !c.detail.contains("old-password")));
+    assert!(re.vault.audit.iter().any(|c| c.action == "compacted"), "the audit log records it");
+    cleanup(&path);
+}
+
+#[test]
+fn compacting_is_refused_while_any_form_has_unsaved_edits() {
+    let (mut app, path, _) = app_with_garbage("compact-unsaved", 2);
+    let mut open = app.vault_ref().vault.accounts[0].clone();
+    open.password = "typed-but-not-saved".into();
+    app.edit_account = Some(open);
+    app.tab = Tab::Zakat; // the unsaved form need not be the one on show
+    app.compact.backup_first = false;
+
+    let opts = app.compact_options().unwrap();
+    let before = app.vault_ref().compact_dry_run(&opts).bytes_reclaimed;
+    app.run_compaction(opts);
+
+    assert!(app.status.contains("open edit on the Accounts tab"), "status: {}", app.status);
+    assert_eq!(app.vault_ref().compact_dry_run(&opts).bytes_reclaimed, before, "nothing was compacted");
+    assert_eq!(app.edit_account.as_ref().unwrap().password, "typed-but-not-saved", "the edit is kept");
+    cleanup(&path);
+}
+
+#[test]
+fn compacting_refuses_a_backup_inside_the_vault_folder_and_an_empty_destination() {
+    let (mut app, path, _) = app_with_garbage("compact-dest", 2);
+    let opts = app.compact_options().unwrap();
+    let before = app.vault_ref().compact_dry_run(&opts).bytes_reclaimed;
+
+    app.backup_dest = path.parent().unwrap().display().to_string();
+    app.run_compaction(opts);
+    assert!(app.status.contains("outside the vault folder"), "status: {}", app.status);
+
+    app.backup_dest = "  ".into();
+    app.run_compaction(opts);
+    assert!(app.status.contains("Enter a backup destination"), "status: {}", app.status);
+
+    assert_eq!(app.vault_ref().compact_dry_run(&opts).bytes_reclaimed, before, "nothing was compacted");
+    cleanup(&path);
+}
+
+#[test]
+fn compacting_a_vault_with_nothing_to_free_writes_nothing() {
+    let (mut app, path) = app_unlocked("compact-none");
+    let backups = export_out(&path, "backups");
+    app.backup_dest = backups.display().to_string();
+    app.compact.history = true;
+    let generation = app.vault_ref().vault.generation;
+
+    let opts = app.compact_options().unwrap();
+    app.run_compaction(opts);
+
+    assert!(app.status.starts_with("Nothing to compact"), "status: {}", app.status);
+    assert!(!backups.exists(), "no backup for a no-op");
+    assert_eq!(app.vault_ref().vault.generation, generation, "no save");
+    cleanup(&path);
+}
+
+#[test]
+fn the_compaction_form_checks_its_choices() {
+    let (mut app, path) = app_unlocked("compact-form");
+    app.compact.volume = false;
+    assert!(app.compact_options().unwrap_err().starts_with("Choose what to compact"));
+
+    app.compact.history = true;
+    app.compact.history_all = false;
+    for bad in ["", "2025-13-01", "01/02/2025", "yesterday"] {
+        app.compact.before = bad.into();
+        assert!(app.compact_options().unwrap_err().contains("YYYY-MM-DD"), "{bad:?} is refused");
+    }
+    app.compact.before = " 2025-01-01 ".into();
+    let opts = app.compact_options().unwrap();
+    assert_eq!(opts.history_cutoff, Some(1_735_689_600), "UTC midnight, surrounding spaces ignored");
+    assert!(opts.json && !opts.drop_all_history && !opts.volume);
+
+    app.compact.history_all = true;
+    let opts = app.compact_options().unwrap();
+    assert!(opts.drop_all_history && opts.history_cutoff.is_none());
+    cleanup(&path);
+}
+
+#[test]
+fn the_compaction_section_is_offered_only_in_edit_mode_and_confirms_first() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    for writable in [true, false] {
+        let (mut app, path, _) = app_with_garbage("compact-ui", 1);
+        app.writable = writable;
+        let app = std::cell::RefCell::new(app);
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1000.0, 2400.0))
+            .with_max_steps(64)
+            .build_ui(|ui| app.borrow_mut().render(ui));
+        h.try_run().expect("the Config screen settles");
+        let offered = h.query_all_by_label("Compact now…").count();
+        if !writable {
+            assert_eq!(offered, 0, "read-only: no compaction");
+            cleanup(&path);
+            continue;
+        }
+        assert_eq!(offered, 1);
+        assert_eq!(h.query_all_by_label("Compact").count(), 0, "no confirmation until asked");
+        h.get_by_label("Compact now…").click();
+        h.try_run().expect("settles after arming");
+        assert!(app.borrow().compact.armed);
+        assert_eq!(h.query_all_by_label("Compact").count(), 1, "the confirmation is showing");
+        h.get_by_label("Cancel").click();
+        h.try_run().expect("settles after cancelling");
+        assert!(!app.borrow().compact.armed, "Cancel disarms");
+        let before = app.borrow().vault_ref().compact_dry_run(&app.borrow().compact_options().unwrap());
+        assert!(before.bytes_reclaimed > 0, "and nothing was compacted");
+        cleanup(&path);
+    }
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_failed_compaction_returns_to_the_unlock_screen_and_keeps_the_vault() {
+    let (mut app, path, _) = app_with_garbage("compact-fail", 0);
+    app.compact.volume = false;
+    app.compact.history = true;
+    app.compact.backup_first = false;
+    let opts = app.compact_options().unwrap();
+
+    crate::fault::fail_at("vault.write", 1);
+    app.run_compaction(opts);
+    crate::fault::clear();
+
+    assert!(app.vault.is_none(), "the handle is dropped, releasing the lock");
+    assert_eq!(app.screen, Screen::Auth);
+    assert!(app.auth_error.as_deref().unwrap_or("").contains("Compacting was interrupted"));
+    let re = OpenVault::open(path.clone(), b"a", b"b").expect("the vault on disk still opens");
+    assert_eq!(re.vault.accounts[0].history.len(), 2, "and still has its history");
+    cleanup(&path);
+}

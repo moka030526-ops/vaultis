@@ -2897,6 +2897,32 @@ fn enospc_on_save_keeps_old_vault() {
 
 #[cfg(feature = "fault-injection")]
 #[test]
+fn a_history_trim_whose_save_fails_poisons_the_handle() {
+    // A history-only compaction trims in memory, then saves. When that save fails, the
+    // trim exists only in memory, and a later unrelated save must not commit it: the
+    // desktop app keeps its session open after an error, unlike a one-shot command.
+    let path = tmp_path("compact-json-enospc");
+    let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
+    records::upsert(&mut v.vault.accounts, sample_account("u", "p1"));
+    let mut edited = v.vault.accounts[0].clone();
+    edited.password = "p2".into();
+    records::upsert(&mut v.vault.accounts, edited);
+    v.save().unwrap();
+    let kept = v.vault.accounts[0].history.len();
+    assert!(kept >= 2, "created + edited, got {kept}");
+    let opts = CompactOptions { volume: false, json: true, history_cutoff: None, drop_all_history: true };
+    crate::fault::fail_at("vault.write", 1);
+    assert!(v.compact(&opts).is_err(), "the injected full disk fails the save");
+    crate::fault::clear();
+    assert!(matches!(v.save(), Err(VaultError::ReadOnly)), "a later save is refused");
+    drop(v);
+    let re = OpenVault::open(path.clone(), b"a", b"b").unwrap();
+    assert_eq!(re.vault.accounts[0].history.len(), kept, "the history on disk is untouched");
+    cleanup(&path);
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
 fn enospc_during_rekey_discards_staging_and_old_passwords_work() {
     let path = tmp_path("enospc-rekey");
     let mut v = OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap();
