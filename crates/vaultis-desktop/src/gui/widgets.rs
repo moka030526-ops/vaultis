@@ -788,18 +788,9 @@ pub(super) fn history_view(ui: &mut egui::Ui, history: &[records::Change]) {
     });
 }
 
-/// Format a unix-seconds timestamp as `YYYY-MM-DD HH:MM:SS UTC` (no date crate).
-/// Returns "never" for a zero/negative timestamp. The calendar math lives once in
-/// [`crate::records::civil_from_unix`].
-pub(super) fn format_time(ts: i64) -> String {
-    if ts <= 0 {
-        return "never".to_string();
-    }
-    // Destructure the six returned date/time components into named bindings.
-    let (year, mo, d, h, m, s) = records::civil_from_unix(ts);
-    // `{year:04}` etc. are format specs: zero-pad to the given width (4 or 2).
-    format!("{year:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
-}
+/// `YYYY-MM-DD HH:MM:SS UTC`, or "never" for a zero/negative timestamp: the core's
+/// [`crate::records::format_time`], which the mobile FFI also uses.
+pub(super) use records::format_time;
 
 /// A single-line text field for a SECRET (a password), hardening egui's stock
 /// `TextEdit` against the two residual leaks the audit flagged (R-7):

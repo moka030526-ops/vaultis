@@ -292,14 +292,11 @@ impl OpenVault {
             if !asset_ids.contains(a.id.as_str()) || !done_assets.insert(a.id.as_str()) {
                 continue;
             }
-            // Sanitize the UNTRUSTED source type with display_safe BEFORE storing it, exactly
-            // as plan_merge_from did for the approval preview — otherwise the category the user
-            // approved (cleaned) and the one persisted (raw, possibly bidi/zero-width-spoofed)
-            // would diverge, letting a crafted source vault slip a spoofed type into the lists.
-            let t = records::display_safe(a.asset_type.trim());
-            if !t.is_empty() && self.vault.categories.add_asset_type(&t) {
-                report.categories_added += 1;
-            }
+            // `learn_*` sanitize the UNTRUSTED source type with display_safe BEFORE storing it,
+            // exactly as plan_merge_from did for the approval preview — otherwise the category
+            // the user approved (cleaned) and the one persisted (raw, possibly bidi/zero-width-
+            // spoofed) would diverge, letting a crafted source vault slip a spoofed type in.
+            report.categories_added += self.vault.categories.learn_asset_type(&a.asset_type);
         }
         let acct_ids = accepted(crate::merge::RecordKind::Account);
         let mut done_accounts: std::collections::HashSet<&str> = std::collections::HashSet::new();
@@ -307,16 +304,8 @@ impl OpenVault {
             if !acct_ids.contains(a.id.as_str()) || !done_accounts.insert(a.id.as_str()) {
                 continue; // first-occurrence-wins, like the asset loop above
             }
-            let t = records::display_safe(a.account_type.trim()); // sanitized to match the preview
-            if !t.is_empty() {
-                if self.vault.categories.add_account_type(&t) {
-                    report.categories_added += 1;
-                }
-                let st = records::display_safe(a.account_subtype.trim());
-                if !st.is_empty() && self.vault.categories.add_account_subtype(&t, &st) {
-                    report.categories_added += 1;
-                }
-            }
+            // sanitized to match the preview, as above
+            report.categories_added += self.vault.categories.learn_account_type(&a.account_type, &a.account_subtype);
         }
 
         // Vault-level audit entry — counts only, no record contents or document ids.

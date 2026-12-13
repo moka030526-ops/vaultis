@@ -167,16 +167,16 @@ fn unique_path_avoids_existing() {
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("doc.txt");
     // Non-existing path is returned as-is.
-    assert_eq!(super::unique_path(p.clone(), None), p);
+    assert_eq!(vaultis::vault::unique_export_path(p.clone(), None), p);
     std::fs::write(&p, b"x").unwrap();
     // Existing path gets a `_N` suffix that doesn't yet exist.
-    let u = super::unique_path(p.clone(), None);
+    let u = vaultis::vault::unique_export_path(p.clone(), None);
     assert_ne!(u, p);
     assert!(!u.exists());
     assert_eq!(u.file_name().unwrap().to_str().unwrap(), "doc_1.txt");
     // With a fallback token, an existing path falls back to the id-disambiguated name
     // (the _1..9999 range still wins first; this just verifies the token is wired).
-    let u2 = super::unique_path(p.clone(), Some("abc123"));
+    let u2 = vaultis::vault::unique_export_path(p.clone(), Some("abc123"));
     assert_ne!(u2, p);
     assert!(!u2.exists());
     let _ = std::fs::remove_dir_all(&dir);

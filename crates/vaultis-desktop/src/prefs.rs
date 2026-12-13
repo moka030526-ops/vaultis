@@ -41,7 +41,6 @@
 //
 // Every write is a read-modify-write so one key never clobbers another.
 
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use super::*;
@@ -81,10 +80,11 @@ pub(crate) fn read_prefs_obj(path: &Path) -> serde_json::Map<String, serde_json:
     serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).unwrap_or_default()
 }
 
-/// Read at most `max + 1` bytes from `path` without following a final-component symlink,
-/// erroring once the file is known to exceed `max`. The `+ 1` detects an over-size file
-/// without ever allocating past the ceiling. (On non-unix the caller's `symlink_metadata`
-/// pre-check remains the only symlink guard, exactly as in the core crate.)
+/// Read at most `max` bytes from `path` without following a final-component symlink,
+/// erroring once the file is known to exceed `max`: the core's own bounded reader
+/// ([`vault::read_bounded_nofollow`]), with an `io::Error` for the over-size case. (On
+/// non-unix the caller's `symlink_metadata` pre-check remains the only symlink guard,
+/// exactly as in the core crate.)
 ///
 /// `pub(crate)` because it is the single hardened reader for **every** small local file this
 /// app reads outside the vault itself — `prefs.json` here and `last_root.txt` in
@@ -92,19 +92,8 @@ pub(crate) fn read_prefs_obj(path: &Path) -> serde_json::Map<String, serde_json:
 /// with a raw `std::fs::read_to_string` while its writer used the hardened `write_atomic`,
 /// which is the guard asymmetry the 2026-07-29 audit (L-1) found.
 pub(crate) fn read_bounded_nofollow(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
-    #[cfg(unix)]
-    let f = {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?
-    };
-    #[cfg(not(unix))]
-    let f = std::fs::File::open(path)?;
-    let mut buf = Vec::new();
-    f.take(max.saturating_add(1)).read_to_end(&mut buf)?;
-    if buf.len() as u64 > max {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds the size cap"));
-    }
-    Ok(buf)
+    vault::read_bounded_nofollow(path, max)?
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "file exceeds the size cap"))
 }
 
 /// Best-effort atomic write of `bytes` to `path`, through a fresh `O_EXCL` 0600 temp

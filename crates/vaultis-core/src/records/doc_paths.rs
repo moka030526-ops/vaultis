@@ -101,23 +101,6 @@ pub fn compact_utc(unix_secs: i64) -> String {
     format!("{y:04}{mo:02}{d:02}-{h:02}{mi:02}{s:02}")
 }
 
-/// True if `s` is exactly a compact-UTC stamp `YYYYMMDD-HHMMSS` (8 digits, '-', 6 digits
-/// = 15 chars). Used by the throwaway migration to locate/recognize the upload timestamp
-/// in a stored path or filename prefix.
-pub fn is_compact_utc(s: &str) -> bool {
-    let b = s.as_bytes();
-    if b.len() != 15 || b[8] != b'-' || !b[..8].iter().all(u8::is_ascii_digit) || !b[9..].iter().all(u8::is_ascii_digit)
-    {
-        return false;
-    }
-    // Validate the date/time components are PLAUSIBLE (not merely digit-shaped) so an arbitrary
-    // all-digit directory or year (e.g. "12345678-901234") can't be misread as a timestamp by the
-    // migration. All slices are ASCII digits, so parse always succeeds.
-    let n = |lo: usize, hi: usize| s[lo..hi].parse::<u32>().unwrap_or(u32::MAX);
-    let (mo, d, h, mi, sec) = (n(4, 6), n(6, 8), n(9, 11), n(11, 13), n(13, 15));
-    (1..=12).contains(&mo) && (1..=31).contains(&d) && h < 24 && mi < 60 && sec < 60
-}
-
 /// Prefix an already-sanitized filename with the upload timestamp: `<ts>_<name>`.
 /// `name` must be [`doc_filename`] output (<=120 B sanitized); `ts` is [`compact_utc`]
 /// (15 B). The result is <=136 B for the last path component — well under MAX_PATH_LEN.

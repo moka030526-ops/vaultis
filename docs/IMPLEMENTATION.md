@@ -141,17 +141,7 @@ by adversarial tests. Document bytes live in the encrypted volume; records hold 
 doc-id references (never the path), so reorganizing paths never touches `vault.pmv`'s
 record→doc links.
 
-**Throwaway path migration (`migrate-doc-paths`).** A one-shot CLI subcommand
-(`crates/vaultis-desktop/src/migrate_cli.rs` + `crates/vaultis-core/src/vault/migrate.rs`,
-both self-contained and deletable) rewrites an existing vault's stored document paths to the
-owner-first / ts-in-filename scheme, **deletes history** (per-record + the vault audit), and
-**compacts** the volume to shrink the vault. It re-`put`s each blob under its new path
-(same id + `uploaded_at`, so record links are untouched), then reuses `OpenVault::compact`
-for the atomic volume repack + history drop. It is idempotent (an already-migrated path maps
-to itself), backs up first by default (`--no-backup` to skip), and `--dry-run` previews every
-old→new path without writing. The id↔record linkage is invariant, so only the manifest and
-volume frames (which both embed the authenticated path) are rewritten, never the records.
-`vault::referenced_doc_ids` collects the ids from all of `TrustWill.file`,
+**Live documents and deletion.** `vault::referenced_doc_ids` collects the ids from all of `TrustWill.file`,
 `Asset.statement`, every `Taxes`/`RealEstate` `documents`, and each
 `GeneralDocument.file`, so compaction never reclaims a live document and deletes
 reclaim all of a record's blobs. **Deletion is durable against manifest loss:**
@@ -588,7 +578,6 @@ vaultis update-from OTHER [DIR]     pull records/documents that are newer in OTH
 vaultis compact [DIR] <what>        reclaim space: --volume and/or
                                      --json (--history-before YYYY-MM-DD | --history-all);
                                      --dry-run, --backup DEST, --no-backup
-vaultis migrate-doc-paths [DIR]     THROWAWAY one-shot path migration; --dry-run, --no-backup
 vaultis --help | -h                 print the help (its first line names the build's version)
 vaultis --version | -V              print `vaultis <version>` and exit
 ```

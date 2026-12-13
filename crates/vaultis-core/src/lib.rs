@@ -37,6 +37,7 @@
 pub mod crypto; // security-critical: key derivation + authenticated encryption
 pub mod csv; // plain-CSV export of the record tabs (used by the front-ends' "Export to CSV")
 pub mod fault; // crash-safety fault-injection hooks (no-op without the feature)
+mod fsutil; // filesystem primitives shared by `storage` and `vault` (bounded reads, fsync, perms)
 pub mod merge; // cross-vault "update from another vault" patch/plan types + diff helpers
 pub mod password; // random password generator
 // Bounded proofs (Kani/CBMC) of the untrusted-input helpers. Compiled ONLY under

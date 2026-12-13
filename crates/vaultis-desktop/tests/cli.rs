@@ -28,7 +28,6 @@ fn help_lists_every_subcommand_and_exits_zero() {
         "import-tree",
         "update-from",
         "compact",
-        "migrate-doc-paths",
         "--write",
     ] {
         assert!(stdout.contains(sub), "help should mention `{sub}`");

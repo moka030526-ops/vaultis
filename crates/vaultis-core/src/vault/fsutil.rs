@@ -3,12 +3,10 @@
 
 use super::*;
 
-pub(super) fn rand_suffix() -> Result<String, CryptoError> {
-    // 8 random bytes -> `.iter()` over them -> `.map(|b| format!("{b:02x}"))` formats
-    // each as a 2-digit lowercase hex string -> `.collect()` concatenates into one
-    // `String` (a 16-char hex suffix). `?` propagates a failure of the RNG call.
-    Ok(crypto::random_bytes::<8>()?.iter().map(|b| format!("{b:02x}")).collect())
-}
+// Shared with the storage engine (see `crate::fsutil`). `harden_dir` and
+// `read_bounded_nofollow` stay public here, so the CLI and the GUI reach them as before.
+pub use crate::fsutil::{harden_dir, read_bounded_nofollow};
+pub(super) use crate::fsutil::rand_suffix;
 
 pub(super) fn sibling_tmp(path: &Path) -> Result<PathBuf, VaultError> {
     let suffix = rand_suffix()?;
@@ -40,22 +38,6 @@ pub fn harden_file(_path: &Path) -> std::io::Result<()> {
     Ok(()) // no-op on non-Unix; the `_path` name marks the arg as intentionally unused
 }
 
-// Same Unix / non-Unix split as `harden_file`, but for directories (0700 =
-// owner-only access). Returns nothing and ignores errors (best-effort hardening).
-#[cfg(unix)]
-pub fn harden_dir(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    // `if let Ok(meta) = ...` runs the body only when the metadata read succeeded.
-    if let Ok(meta) = fs::metadata(dir) {
-        let mut perms = meta.permissions();
-        perms.set_mode(0o700); // owner: read/write/execute; group & others: nothing
-        let _ = fs::set_permissions(dir, perms); // best-effort; ignore the result
-    }
-}
-
-#[cfg(not(unix))]
-pub fn harden_dir(_dir: &Path) {} // no-op on non-Unix (empty body)
-
 /// Open a brand-new file with `create_new` (O_EXCL; no symlink-follow) + 0600.
 pub(super) fn create_new_0600(path: &Path) -> std::io::Result<std::fs::File> {
     let mut opts = OpenOptions::new();
@@ -81,11 +63,10 @@ pub(super) fn write_new_file(path: &Path, part1: &[u8], part2: &[u8]) -> Result<
     Ok(())
 }
 
-/// Create a brand-new file and write a single buffer (O_EXCL + 0600); removes the
-/// partial file on a write error. Shared by `export_document` and the CLI.
 /// Return `p` if it does not exist, else a sibling with a `_N` suffix, so an export
-/// never silently overwrites an existing file (mirrors the CLI extract's behaviour).
-pub(super) fn unique_export_path(p: PathBuf, fallback_token: Option<&str>) -> PathBuf {
+/// never silently overwrites an existing file. The CLI's `extract` uses it too, with each
+/// document's id as `fallback_token` (audit R5-2).
+pub fn unique_export_path(p: PathBuf, fallback_token: Option<&str>) -> PathBuf {
     if !p.exists() {
         return p;
     }
@@ -135,6 +116,8 @@ pub fn write_export_bytes(dir: &Path, filename: &str, data: &[u8]) -> Result<Pat
     Ok(path)
 }
 
+/// Create a brand-new file and write a single buffer (O_EXCL + 0600); removes the
+/// partial file on a write error.
 pub fn write_new_bytes(path: &Path, data: &[u8]) -> Result<(), VaultError> {
     let mut f = create_new_0600(path)?;
     // Harden perms, then write + fsync, as one fail-cleanup unit: if hardening OR the
@@ -150,17 +133,11 @@ pub fn write_new_bytes(path: &Path, data: &[u8]) -> Result<(), VaultError> {
     Ok(())
 }
 
-// fsync the *directory* so a rename/create is durable (a crash can't lose it).
-// Only meaningful on Unix; the non-Unix twin is a no-op.
-#[cfg(unix)]
+// fsync the *directory* holding `path` so a rename/create there is durable (a crash
+// can't lose it). Best-effort; a no-op off unix (see `crate::fsutil::sync_dir`).
 pub(super) fn sync_parent_dir(path: &Path) {
     // `.filter(...)` keeps the parent only if non-empty; `.unwrap_or_else(closure)`
     // computes the fallback `"."` lazily (the closure runs only when needed).
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
-    if let Ok(dir) = fs::File::open(parent) {
-        let _ = dir.sync_all(); // best-effort directory fsync
-    }
+    crate::fsutil::sync_dir(parent);
 }
-
-#[cfg(not(unix))]
-pub(super) fn sync_parent_dir(_path: &Path) {}

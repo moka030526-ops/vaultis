@@ -32,6 +32,20 @@ pub fn civil_from_unix(ts: i64) -> (i64, i64, i64, i64, i64, i64) {
     (year, month, day, h, m, s)
 }
 
+/// Format a unix-seconds timestamp as `YYYY-MM-DD HH:MM:SS UTC`, or `"never"` for a
+/// zero/negative stamp. The one human-readable timestamp both front-ends show (the
+/// desktop GUI and, through the FFI, the mobile hosts), so a "last opened" line reads
+/// byte-for-byte the same everywhere.
+pub fn format_time(ts: i64) -> String {
+    if ts <= 0 {
+        return "never".to_string();
+    }
+    // Destructure the six returned date/time components into named bindings.
+    let (year, mo, d, h, m, s) = civil_from_unix(ts);
+    // `{year:04}` etc. are format specs: zero-pad to the given width (4 or 2).
+    format!("{year:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
+}
+
 /// Days since the Unix epoch for a civil UTC date — Howard Hinnant's
 /// `days_from_civil`, the exact inverse of the `civil_from_unix` calendar math
 /// above (proleptic Gregorian). `div_euclid(400)` is floored division, which is

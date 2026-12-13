@@ -543,11 +543,6 @@ pub fn trim_all<R: Record>(list: &mut Vec<R>) -> usize {
     n
 }
 
-/// Trim every account (the original bulk action, kept as a named convenience).
-pub fn trim_all_accounts(accounts: &mut Vec<Account>) -> usize {
-    trim_all(accounts)
-}
-
 /// Trim EVERY field on EVERY record across ALL tabs of the vault. Returns the total
 /// number of records changed. Backs the "Trim all fields" maintenance action so the
 /// whole vault — not just accounts — has its leading/trailing whitespace removed.

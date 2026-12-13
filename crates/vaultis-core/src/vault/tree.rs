@@ -444,31 +444,14 @@ fn read_capped(path: &Path, max: u64) -> Result<Vec<u8>, VaultError> {
     read_bounded(path, max)
 }
 
-/// Read at most `max + 1` bytes from `path`, erroring `TooLarge` if the file holds
-/// more than `max`. The `+ 1` lets us detect an over-size file without ever
-/// allocating beyond the ceiling, regardless of a concurrent grow-after-stat.
+/// Read at most `max` bytes from `path` without following a final-component symlink,
+/// erroring `TooLarge` if the file holds more: [`crate::fsutil::read_bounded_nofollow`]
+/// with this module's error type. The no-follow open is what stops an attacker who
+/// controls the (untrusted) mirror directory from winning the race against
+/// `read_capped`'s `symlink_metadata` pre-check and laundering an arbitrary file's bytes
+/// (e.g. /etc/shadow) into the importer's vault.
 pub(super) fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>, VaultError> {
-    use std::io::Read;
-    // Open WITHOUT following a final-component symlink. `read_capped` pre-checks with
-    // `symlink_metadata`, but that is a SEPARATE syscall from this open — a TOCTOU an
-    // attacker who controls the (untrusted) mirror directory can win by swapping a
-    // regular file for a symlink in between, redirecting the read to an arbitrary file
-    // (e.g. /etc/shadow) and laundering its bytes into the importer's vault. O_NOFOLLOW
-    // closes the race at the open itself, matching `storage::append_frame` and the
-    // single-instance lock open. (On non-unix the pre-check remains the guard.)
-    #[cfg(unix)]
-    let f = {
-        use std::os::unix::fs::OpenOptionsExt;
-        fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?
-    };
-    #[cfg(not(unix))]
-    let f = fs::File::open(path)?;
-    let mut buf = Vec::new();
-    f.take(max.saturating_add(1)).read_to_end(&mut buf)?;
-    if buf.len() as u64 > max {
-        return Err(VaultError::TooLarge);
-    }
-    Ok(buf)
+    read_bounded_nofollow(path, max)?.ok_or(VaultError::TooLarge)
 }
 
 /// Write one COSMETIC human-tree document copy under `out` at `dest`, rejecting a

@@ -65,10 +65,6 @@ use vaultis::vault;
 #[cfg(feature = "gui")]
 use vaultis::gui;
 
-// THROWAWAY: the one-shot `migrate-doc-paths` subcommand. Delete this line, its dispatch
-// arm, and `src/migrate_cli.rs` to remove the feature.
-mod migrate_cli;
-
 // `const` is a compile-time constant. `&str` is a borrowed string slice (a view
 // into text); this one points at a string literal baked into the binary. The
 // version is prepended so the help identifies the build it came from. `env!` reads
@@ -125,14 +121,6 @@ USAGE:
                                       --backup DEST (where to back up; must be outside DIR),
                                       --no-backup (skip the pre-compaction backup).
                                     The vault-level audit log is always preserved.
-    vaultis migrate-doc-paths [DIR]
-                                    One-shot migration of stored document paths to the
-                                    owner-first layout (/<owner-initials>/<type>/…) with the
-                                    timestamp folded into the filename (<ts>_<file>). Also
-                                    DELETES all history and compacts the volume to shrink the
-                                    vault. Writable; backs up first by default. Options:
-                                      --dry-run (preview old->new paths, no changes),
-                                      --no-backup (skip the pre-migration backup).
     vaultis --help                 Show this help
     vaultis --version              Print the version of this build and exit
 
@@ -224,12 +212,6 @@ impl CompactFlags {
             && !self.history_all
             && !self.no_backup
             && self.backup_dest.is_none()
-    }
-
-    /// True when only `--dry-run` and/or `--no-backup` are present (the compact-set subset the
-    /// THROWAWAY `migrate-doc-paths` command accepts). Delete with that command.
-    fn is_only_dry_run_or_no_backup(&self) -> bool {
-        !self.volume && !self.json && self.history_before.is_none() && !self.history_all && self.backup_dest.is_none()
     }
 }
 
@@ -348,9 +330,7 @@ fn main() -> ExitCode {
         // `update-from` reuses --dry-run for its preview; allow exactly that (and nothing
         // else from the compact set) for that command, but reject every other combination.
         let update_from_dry_run = cmd == Some("update-from") && cflags.is_only_dry_run();
-        // THROWAWAY: migrate-doc-paths accepts --dry-run and/or --no-backup (delete with it).
-        let migrate_ok = cmd == Some("migrate-doc-paths") && cflags.is_only_dry_run_or_no_backup();
-        if !(update_from_dry_run || migrate_ok) {
+        if !update_from_dry_run {
             eprintln!(
                 "vaultis error: --volume/--json/--history-before/--history-all/--backup/--no-backup only apply to 'compact'; --dry-run also applies to 'update-from'"
             );
@@ -436,8 +416,6 @@ fn main() -> ExitCode {
         },
         // `compact [DIR] <flags>` — reclaim dead volume bytes and/or trim history.
         Some("compact") => cli_compact(&pos, &cflags),
-        // THROWAWAY: `migrate-doc-paths [DIR]` — owner-first path migration + history drop + compact.
-        Some("migrate-doc-paths") => migrate_cli::run(&pos, &cflags),
         // Otherwise the (optional) positional argument is the vault directory for the
         // graphical UI. A build without the `gui` feature has no interactive UI at all.
         _ => {
@@ -785,7 +763,7 @@ fn cli_extract(path: PathBuf, out_dir: PathBuf, part: Option<u32>) -> anyhow::Re
             // when there is no `/` (the whole path is then treated as the filename).
             let (location, filename) = meta.path.rsplit_once('/').unwrap_or(("", meta.path.as_str()));
             let rel = safe_relative_path(location, filename, &meta.id);
-            let dest = unique_path(out_dir.join(rel), Some(&meta.id));
+            let dest = vault::unique_export_path(out_dir.join(rel), Some(&meta.id));
             // `.parent()` is the containing directory, if any. `if let Some(parent)`
             // runs only when there is one, binding it for use inside the block.
             if let Some(parent) = dest.parent() {
@@ -1116,43 +1094,6 @@ fn safe_relative_path(location: &str, filename: &str, id: &str) -> PathBuf {
     path
 }
 
-/// Return `p` if it does not exist, otherwise a sibling with a `_N` suffix so an
-/// extraction never silently overwrites a just-written file. `fallback_token` (a
-/// document id) disambiguates when the `_1.._9999` range is exhausted, so >10000
-/// documents sharing one virtual path can't EEXIST-abort the whole extract and strand
-/// cleartext (audit R5-2 — the desktop twin of the core `unique_export_path` F2 fix).
-fn unique_path(p: PathBuf, fallback_token: Option<&str>) -> PathBuf {
-    if !p.exists() {
-        return p;
-    }
-    // `.parent()` → `Option<&Path>`; `.map(PathBuf::from)` converts the borrow to
-    // an owned path; `.unwrap_or_default()` yields an empty path if there was none.
-    let parent = p.parent().map(PathBuf::from).unwrap_or_default();
-    // `.and_then(|s| s.to_str())` chains a step that may also fail (OS strings are
-    // not guaranteed valid UTF-8); together these get the filename-without-extension
-    // as a `&str`, defaulting to "file", then copy it into an owned `String`.
-    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("file").to_string();
-    let ext = p.extension().and_then(|s| s.to_str()).map(|e| format!(".{e}")).unwrap_or_default();
-    // `1..10_000` is a half-open range (1 up to, but not including, 10000). Try
-    // `stem_1`, `stem_2`, ... until one does not yet exist on disk.
-    for n in 1..10_000 {
-        let candidate = parent.join(format!("{stem}_{n}{ext}"));
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    // Range exhausted (>10000 files share this name). Disambiguate with the unique doc
-    // id if the caller supplied one, so the O_EXCL write can't EEXIST-abort; otherwise
-    // fall back to the colliding path (the prior behavior).
-    match fallback_token {
-        Some(t) => {
-            let candidate = parent.join(format!("{stem}_{t}{ext}"));
-            if candidate.exists() { p } else { candidate }
-        }
-        None => p,
-    }
-}
-
 /// Prompt (on stderr) and read one password into a self-zeroizing buffer. When
 /// stdin is an interactive terminal the input is read without echo; when piped,
 /// a line is read from stdin (so `printf 'pw1\npw2\n' | vaultis decrypt` works).
@@ -1301,10 +1242,15 @@ fn crashop(pos: &[String]) -> anyhow::Result<()> {
     match scenario {
         // Create a vault (fast KDF), shrink the volume cap, and add one committed,
         // record-referenced document (doc-one == 0xA1 x40_000) in partition 0.
-        "setup" => {
+        // `setup_redundant` also enables in-place redundancy (depth 2), so the §12.8
+        // mirror + generation-ring writes run.
+        "setup" | "setup_redundant" => {
             let params = vaultis::crypto::KdfParams { m_cost: 256, t_cost: 1, p_cost: 1 };
             let mut v = OpenVault::create(path, b"a", b"b", params)?;
             v.set_volume_max_size(64 * 1024)?;
+            if scenario == "setup_redundant" {
+                v.set_redundancy(2)?;
+            }
             std::fs::write(&src, body(0xA1))?;
             let id = v.add_document("/w", "d1.txt", &src)?;
             let mut tw = records::TrustWill::new()?;
@@ -1314,33 +1260,11 @@ fn crashop(pos: &[String]) -> anyhow::Result<()> {
         }
         // Add a second document (0xB2 x40_000) — rolls into a NEW partition (vol.1)
         // given the 64 KiB floor — link it + save. Crash points put.*/vault.* fire.
-        "adddoc" => {
-            let mut v = OpenVault::open(path, b"a", b"b")?;
-            std::fs::write(&src, body(0xB2))?;
-            let id = v.add_document("/w", "d2.txt", &src)?;
-            let mut tw = records::TrustWill::new()?;
-            tw.file = Some(id);
-            records::upsert(&mut v.vault.trust_wills, tw);
-            v.save()?;
-        }
-        // Like `setup`, but with in-place redundancy enabled (depth 2) so the §12.8
-        // mirror + generation-ring writes run. One committed, record-referenced doc.
-        "setup_redundant" => {
-            let params = vaultis::crypto::KdfParams { m_cost: 256, t_cost: 1, p_cost: 1 };
-            let mut v = OpenVault::create(path, b"a", b"b", params)?;
-            v.set_volume_max_size(64 * 1024)?;
-            v.set_redundancy(2)?;
-            std::fs::write(&src, body(0xA1))?;
-            let id = v.add_document("/w", "d1.txt", &src)?;
-            let mut tw = records::TrustWill::new()?;
-            tw.file = Some(id);
-            records::upsert(&mut v.vault.trust_wills, tw);
-            v.save()?;
-        }
-        // A redundancy-enabled save that adds a 2nd doc. The redundancy.* crash points
-        // (rotate/bak/mirror) fire AFTER the authoritative primary commit, so an abort
-        // there must still leave an openable vault with both committed docs intact.
-        "redundant_save" => {
+        // `redundant_save` is the same save on a redundancy-enabled vault: the
+        // redundancy.* crash points (rotate/bak/mirror) fire AFTER the authoritative
+        // primary commit, so an abort there must still leave an openable vault with both
+        // committed docs intact.
+        "adddoc" | "redundant_save" => {
             let mut v = OpenVault::open(path, b"a", b"b")?;
             std::fs::write(&src, body(0xB2))?;
             let id = v.add_document("/w", "d2.txt", &src)?;
@@ -1403,11 +1327,17 @@ fn crashop(pos: &[String]) -> anyhow::Result<()> {
         // NEWER "shared" (same id) referencing a fresh doc-two (0xB2). A merge then
         // pulls the newer record + copies doc-two. The 64 KiB volume floor forces the
         // copied blob into its own partition (exercises new-volume creation on copy).
-        "setup_merge" => {
+        // `setup_merge_redundant` gives the CURRENT vault in-place redundancy (depth 2), so
+        // the merge's final save runs the §12.8 mirror + generation-ring writes —
+        // exercising the redundancy.* crash points (which fire AFTER the primary commit).
+        "setup_merge" | "setup_merge_redundant" => {
             let params = vaultis::crypto::KdfParams { m_cost: 256, t_cost: 1, p_cost: 1 };
             // CURRENT: older shared record, references doc-one.
             let mut v = OpenVault::create(path.clone(), b"a", b"b", params)?;
             v.set_volume_max_size(64 * 1024)?;
+            if scenario == "setup_merge_redundant" {
+                v.set_redundancy(2)?;
+            }
             std::fs::write(&src, body(0xA1))?;
             let id1 = v.add_document("/w", "d1.txt", &src)?;
             let mut tw = records::TrustWill::new()?;
@@ -1426,35 +1356,6 @@ fn crashop(pos: &[String]) -> anyhow::Result<()> {
             let mut tw2 = records::TrustWill::new()?;
             tw2.id = "shared".into();
             tw2.updated_at = 2000; // NEWER
-            tw2.file = Some(id2);
-            s.vault.trust_wills.push(tw2);
-            s.save()?;
-        }
-        // Like `setup_merge`, but the CURRENT vault has in-place redundancy (depth 2), so the
-        // merge's final save runs the §12.8 mirror + generation-ring writes — exercising the
-        // redundancy.* crash points (which fire AFTER the authoritative primary commit).
-        "setup_merge_redundant" => {
-            let params = vaultis::crypto::KdfParams { m_cost: 256, t_cost: 1, p_cost: 1 };
-            let mut v = OpenVault::create(path.clone(), b"a", b"b", params)?;
-            v.set_volume_max_size(64 * 1024)?;
-            v.set_redundancy(2)?;
-            std::fs::write(&src, body(0xA1))?;
-            let id1 = v.add_document("/w", "d1.txt", &src)?;
-            let mut tw = records::TrustWill::new()?;
-            tw.id = "shared".into();
-            tw.updated_at = 1000;
-            tw.file = Some(id1);
-            v.vault.trust_wills.push(tw);
-            v.save()?;
-            let src_dir = PathBuf::from(&dir).join("__merge_src");
-            std::fs::create_dir_all(&src_dir)?;
-            let mut s = OpenVault::create(src_dir.join("vault.pmv"), b"s", b"t", params)?;
-            s.set_volume_max_size(64 * 1024)?;
-            std::fs::write(&src, body(0xB2))?;
-            let id2 = s.add_document("/w", "d2.txt", &src)?;
-            let mut tw2 = records::TrustWill::new()?;
-            tw2.id = "shared".into();
-            tw2.updated_at = 2000;
             tw2.file = Some(id2);
             s.vault.trust_wills.push(tw2);
             s.save()?;

@@ -12,6 +12,20 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Changed
+
+- **Less code, same behavior.** Bounded file reads, temp-file names, directory
+  permissions and fsync, the timestamp format shared by the desktop and phone apps, the
+  export file-naming rule, and the way sync and update-from add record types to the
+  category lists each exist once now instead of in two or three copies.
+
+### Removed
+
+- **The `migrate-doc-paths` command.** It converted vaults made before 0.1.0 to the
+  owner-first document paths every release has written since, and was built to be
+  deleted once none was left. Its `--dry-run` and `--no-backup` options remain on
+  `compact`, and `--dry-run` on `update-from`.
+
 ### Fixed
 
 - **CodeQL's Kotlin scan builds the Android app again.** Its automatic build has failed

@@ -73,34 +73,15 @@ impl OpenVault {
         let cats_before = self.vault.categories.clone();
         let audit_len = self.vault.audit.len();
         let mut added = 0usize;
-        // Snapshot the type strings first so the immutable record borrow is released before the
-        // category lists are mutated (the `add_*` are case-insensitive dedup).
-        let asset_types: Vec<String> = self.vault.assets.iter().map(|a| a.asset_type.clone()).collect();
-        for t in &asset_types {
-            // Sanitize with display_safe BEFORE the type enters the category list. A record's
-            // type field can be UNTRUSTED (it arrived via merge or import_tree), and this sync
-            // runs automatically on every writable open — so without this, a bidi/zero-width-
-            // spoofed record type would be re-injected RAW here, silently undoing the exact
-            // sanitization apply_merge_from does (idempotent + a no-op for normal names).
-            let t = records::display_safe(t.trim());
-            if !t.is_empty() && self.vault.categories.add_asset_type(&t) {
-                added += 1;
-            }
+        // The `learn_*` sanitize each record type with display_safe before it enters a list.
+        // This sync runs automatically on every writable open, so without that a spoofed
+        // record type would be re-injected RAW here, undoing the sanitization apply_merge_from
+        // does. The records and the lists are separate fields, so both can be borrowed at once.
+        for a in &self.vault.assets {
+            added += self.vault.categories.learn_asset_type(&a.asset_type);
         }
-        let accts: Vec<(String, String)> =
-            self.vault.accounts.iter().map(|a| (a.account_type.clone(), a.account_subtype.clone())).collect();
-        for (t, st) in &accts {
-            let t = records::display_safe(t.trim()); // sanitize untrusted record type, as above
-            if t.is_empty() {
-                continue;
-            }
-            if self.vault.categories.add_account_type(&t) {
-                added += 1;
-            }
-            let st = records::display_safe(st.trim());
-            if !st.is_empty() && self.vault.categories.add_account_subtype(&t, &st) {
-                added += 1;
-            }
+        for a in &self.vault.accounts {
+            added += self.vault.categories.learn_account_type(&a.account_type, &a.account_subtype);
         }
         if added > 0 {
             self.vault.audit.push(records::Change::new("types_synced", format!("{added} category type(s) added from records")));

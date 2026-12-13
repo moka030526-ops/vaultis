@@ -371,7 +371,7 @@ fn account_trim_fields_trims_every_text_field_including_password() {
 }
 
 #[test]
-fn trim_all_accounts_trims_in_bulk_and_records_history() {
+fn trim_all_trims_accounts_in_bulk_and_records_history() {
     let mut accts = Vec::new();
     let mut a = Account::new().unwrap();
     a.owner = "  Alice  ".into();
@@ -379,7 +379,7 @@ fn trim_all_accounts_trims_in_bulk_and_records_history() {
     b.owner = "Bob".into(); // already clean
     accts.push(a);
     accts.push(b);
-    let n = trim_all_accounts(&mut accts);
+    let n = trim_all(&mut accts);
     assert_eq!(n, 1, "only the dirty account is counted");
     assert_eq!(accts[0].owner, "Alice");
     assert_eq!(accts[1].owner, "Bob");
@@ -389,7 +389,7 @@ fn trim_all_accounts_trims_in_bulk_and_records_history() {
         "the bulk trim is recorded in history"
     );
     // Running it again is a no-op (nothing left to trim).
-    assert_eq!(trim_all_accounts(&mut accts), 0);
+    assert_eq!(trim_all(&mut accts), 0);
 }
 
 #[test]
@@ -1367,22 +1367,9 @@ fn owner_prefix_is_owner_first_and_omits_blank() {
 }
 
 #[test]
-fn is_compact_utc_matches_only_the_exact_stamp() {
-    assert!(is_compact_utc("20240102-030405"));
-    assert!(is_compact_utc("19700101-000000"));
-    assert!(!is_compact_utc("2024010-030405")); // too short
-    assert!(!is_compact_utc("20240102_030405")); // wrong separator
-    assert!(!is_compact_utc("2024010a-030405")); // non-digit before '-'
-    assert!(!is_compact_utc("20240102-03040")); // one char short
-    assert!(!is_compact_utc("20240102-030405x")); // trailing char (16 long)
-}
-
-#[test]
 fn timestamped_filename_prefixes_with_underscore() {
     assert_eq!(timestamped_filename("20240102-030405", "return.pdf"), "20240102-030405_return.pdf");
-    // Round-trips with is_compact_utc on the 15-char prefix (the migration's idempotency key).
-    let f = timestamped_filename(&compact_utc(0), "x.pdf");
-    assert!(is_compact_utc(&f[..15]) && f.as_bytes()[15] == b'_');
+    assert_eq!(timestamped_filename(&compact_utc(0), "x.pdf"), "19700101-000000_x.pdf");
 }
 
 #[test]

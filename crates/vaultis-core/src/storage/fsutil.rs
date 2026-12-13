@@ -5,28 +5,13 @@ use super::*;
 
 // --- Crash-safe filesystem helpers ------------------------------------------
 
-/// Read at most `max + 1` bytes from `path` WITHOUT following a final-component symlink,
-/// erroring `TooLarge` if the file holds more than `max`. Unlike `fs::read` (which both
-/// follows symlinks and allocates without bound), this caps the allocation on the READ and
-/// refuses a symlinked file at the open, so a file swapped for a symlink to `/dev/zero`
-/// (stat size 0) can neither be followed nor drive an OOM. Mirrors `vault::read_bounded`
-/// and `append_frame`'s O_NOFOLLOW discipline. (On non-unix the caller's `symlink_metadata`
-/// pre-check remains the guard.)
+pub(super) use crate::fsutil::{harden_dir, sync_dir};
+
+/// Read at most `max` bytes from `path` without following a final-component symlink,
+/// erroring `TooLarge` if the file holds more: [`crate::fsutil::read_bounded_nofollow`]
+/// with this module's error type. Mirrors `append_frame`'s O_NOFOLLOW discipline.
 pub(super) fn read_file_bounded_nofollow(path: &Path, max: u64) -> Result<Vec<u8>, StorageError> {
-    use std::io::Read;
-    #[cfg(unix)]
-    let f = {
-        use std::os::unix::fs::OpenOptionsExt;
-        fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(path)?
-    };
-    #[cfg(not(unix))]
-    let f = fs::File::open(path)?;
-    let mut buf = Vec::new();
-    f.take(max.saturating_add(1)).read_to_end(&mut buf)?;
-    if buf.len() as u64 > max {
-        return Err(StorageError::TooLarge);
-    }
-    Ok(buf)
+    crate::fsutil::read_bounded_nofollow(path, max)?.ok_or(StorageError::TooLarge)
 }
 
 /// Highest partition index `N` for which a file named exactly `<prefix>N` (e.g.
@@ -61,9 +46,7 @@ pub(super) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StorageError>
     // `.and_then` chains another Option-returning step (bytes -> valid UTF-8 name);
     // `.unwrap_or("f")` supplies a fallback name if either step yields None.
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("f");
-    // Build a random hex suffix: map each random byte to a 2-char hex string, then
-    // `.collect()` concatenates them into one String (target type from the annotation).
-    let suffix: String = crypto::random_bytes::<8>()?.iter().map(|b| format!("{b:02x}")).collect();
+    let suffix = crate::fsutil::rand_suffix()?; // 16 random hex chars: a unique temp name
     let tmp = match dir {
         Some(d) => d.join(format!(".{name}.{suffix}.tmp")), // hidden temp beside the target
         None => PathBuf::from(format!(".{name}.{suffix}.tmp")),
@@ -107,21 +90,8 @@ pub(super) fn write_atomic(path: &Path, data: &[u8]) -> Result<(), StorageError>
     Ok(())
 }
 
-// These functions are defined twice: the `#[cfg(unix)]` version is compiled on unix;
-// the `#[cfg(not(unix))]` version (a no-op) is compiled everywhere else. Only one of
-// each pair exists in any given build, so callers don't need to branch.
-
-#[cfg(unix)]
-pub(super) fn sync_dir(dir: &Path) {
-    // Open the directory and fsync it (commits the directory entry itself). Errors are
-    // ignored (`if let Ok` / `let _`) — best-effort durability.
-    if let Ok(f) = File::open(dir) {
-        let _ = f.sync_all();
-    }
-}
-
-#[cfg(not(unix))]
-pub(super) fn sync_dir(_dir: &Path) {} // no-op; `_dir` underscore-prefix marks it intentionally unused
+// Defined twice: the `#[cfg(unix)]` version is compiled on unix, the `#[cfg(not(unix))]`
+// no-op everywhere else, so callers don't need to branch.
 
 /// Tighten an ALREADY-OPEN file to 0600 via its descriptor (fchmod), with no path
 /// re-resolution — so it cannot be tricked into chmod-ing a symlink target. Best-effort.
@@ -133,16 +103,3 @@ pub(super) fn harden_file_fd(f: &File) {
 
 #[cfg(not(unix))]
 pub(super) fn harden_file_fd(_f: &File) {} // no-op off unix (permission bits don't apply the same way)
-
-#[cfg(unix)]
-pub(super) fn harden_dir(dir: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if let Ok(meta) = fs::metadata(dir) {
-        let mut perms = meta.permissions();
-        perms.set_mode(0o700); // owner-only directory access
-        let _ = fs::set_permissions(dir, perms);
-    }
-}
-
-#[cfg(not(unix))]
-pub(super) fn harden_dir(_dir: &Path) {} // no-op off unix

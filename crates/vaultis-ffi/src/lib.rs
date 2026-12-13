@@ -46,7 +46,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use vaultis_core::records::{self, Record};
+use vaultis_core::records::{self, Record, format_time};
 use vaultis_core::vault::{OpenVault, VaultError as CoreVaultError};
 use zeroize::Zeroizing;
 
@@ -494,14 +494,14 @@ impl Vault {
         self.lock().previous_access()
     }
 
-    /// [`Vault::previous_access`] rendered exactly like the desktop's `format_time`:
-    /// `YYYY-MM-DD HH:MM:SS UTC`, or `"never"` for a zero/negative stamp.
+    /// [`Vault::previous_access`] rendered by the core's `format_time`, the same function
+    /// the desktop uses: `YYYY-MM-DD HH:MM:SS UTC`, or `"never"` for a zero/negative stamp.
     ///
     /// The host shows this on unlock so an access the user does not recognise is
     /// visible — the same unauthorised-open signal both desktop front-ends print
     /// ("Unlocked. Last opened: … (generation N)"). Formatting lives here, not in
-    /// Kotlin/Swift, so the (fiddly) calendar math stays in the one audited
-    /// implementation (`vaultis_core::records::civil_from_unix`) and cannot drift
+    /// Kotlin/Swift, so the (fiddly) calendar math and the format stay in the one
+    /// audited implementation (`vaultis_core::records::format_time`) and cannot drift
     /// between the desktop and the two mobile front-ends.
     pub fn previous_access_label(&self) -> String {
         format_time(self.lock().previous_access())
@@ -672,18 +672,6 @@ impl Vault {
 
 fn summary<R: Record>(r: &R) -> RecordSummary {
     RecordSummary { id: r.id().to_string(), label: r.label() }
-}
-
-/// Format a unix-seconds timestamp as `YYYY-MM-DD HH:MM:SS UTC`, or `"never"` for a
-/// zero/negative stamp. Byte-for-byte the desktop's `format_time` (vaultis-desktop
-/// `gui/widgets.rs`), including the shared `civil_from_unix` calendar math, so the "last
-/// opened" line the mobile host shows is identical to the desktop's.
-fn format_time(ts: i64) -> String {
-    if ts <= 0 {
-        return "never".to_string();
-    }
-    let (year, mo, d, h, m, s) = records::civil_from_unix(ts);
-    format!("{year:04}-{mo:02}-{d:02} {h:02}:{m:02}:{s:02} UTC")
 }
 
 // ---------------------------------------------------------------------------

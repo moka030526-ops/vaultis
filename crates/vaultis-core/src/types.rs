@@ -188,6 +188,33 @@ impl TypeLists {
         true
     }
 
+    // --- Learning the types records use (sync at open, merge) -----------------
+    // A record's type can be UNTRUSTED (it arrived by merge or import-tree), so it passes
+    // through `display_safe` BEFORE it enters a list: a bidi/zero-width-spoofed type is
+    // never stored raw. Idempotent, and a no-op for normal names.
+
+    /// Add the type an asset record uses, if missing. Returns how many entries were
+    /// added (0 or 1).
+    pub(crate) fn learn_asset_type(&mut self, asset_type: &str) -> usize {
+        let t = crate::records::display_safe(asset_type.trim());
+        usize::from(!t.is_empty() && self.add_asset_type(&t))
+    }
+
+    /// Add the type and subtype an account record uses, if missing; a subtype is only
+    /// learned under a non-empty type. Returns how many entries were added (0 to 2).
+    pub(crate) fn learn_account_type(&mut self, account_type: &str, account_subtype: &str) -> usize {
+        let t = crate::records::display_safe(account_type.trim());
+        if t.is_empty() {
+            return 0;
+        }
+        let mut added = usize::from(self.add_account_type(&t));
+        let st = crate::records::display_safe(account_subtype.trim());
+        if !st.is_empty() && self.add_account_subtype(&t, &st) {
+            added += 1;
+        }
+        added
+    }
+
     // --- Removers (in-memory only; the vault save persists them) -------------
     // NOTE: these only edit the lists. The "is this type still used by a record?"
     // and "block deleting a type that still has subtypes" policy lives in
