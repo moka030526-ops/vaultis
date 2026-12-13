@@ -3164,15 +3164,6 @@ fn zakat_values_stay_selectable_in_a_read_only_session() {
     cleanup(&path);
 }
 
-// Moved from the removed terminal UI's tests: these helpers are now the GUI's alone.
-#[test]
-fn formats_timestamps() {
-    assert_eq!(format_time(0), "never");
-    assert_eq!(format_time(-5), "never");
-    assert_eq!(format_time(1_609_459_200), "2021-01-01 00:00:00 UTC");
-    assert_eq!(format_time(1_609_459_201), "2021-01-01 00:00:01 UTC");
-}
-
 #[test]
 fn presize_secret_keeps_headroom_and_content() {
     // Audit L3: a secret String must always carry >= 128 bytes of spare capacity so the

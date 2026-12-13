@@ -770,6 +770,15 @@ fn civil_from_unix_known_dates() {
 }
 
 #[test]
+fn format_time_is_utc_with_never_for_an_unset_stamp() {
+    assert_eq!(format_time(0), "never");
+    assert_eq!(format_time(-5), "never");
+    assert_eq!(format_time(1), "1970-01-01 00:00:01 UTC");
+    assert_eq!(format_time(1_609_459_200), "2021-01-01 00:00:00 UTC");
+    assert_eq!(format_time(1_609_459_200 + 3600 + 120 + 45), "2021-01-01 01:02:45 UTC");
+}
+
+#[test]
 fn parse_ymd_utc_known_dates_and_roundtrip() {
     assert_eq!(parse_ymd_utc("1970-01-01"), Some(0));
     assert_eq!(parse_ymd_utc("2021-01-01"), Some(1_609_459_200));
