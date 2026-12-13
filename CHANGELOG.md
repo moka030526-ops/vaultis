@@ -20,6 +20,18 @@ The full, per-finding security write-up for the hardening work below lives in
   vault does not. A vault last saved by an earlier release shows "not recorded yet" until its
   next change. The format version is unchanged: earlier releases ignore the new field.
 
+### Security
+
+- **Dependencies updated for advisories published since 0.6.2.** `serde_json` 1.0.150 →
+  1.0.157 (RUSTSEC-2026-0649, -0650, -0659), `url` 2.5.8 → 2.5.9 (RUSTSEC-2026-0592),
+  `rustix` 1.1.4 → 1.1.6 (RUSTSEC-2026-0486, unsound), and four crates pinned at yanked
+  versions (`async-executor`, `clipboard-win`, `owned_ttf_parser`, `pin-project-lite`; the
+  fixed `owned_ttf_parser` also needs `ab_glyph` 0.2.32 → 0.2.33). None is reachable in the
+  shipped build. The closest, a `serde_json` stack overflow, needs a parser feature vaultis
+  does not enable; with that feature on, it was reproduced through a planted `prefs.json`
+  that fits under the file's size cap (`docs/AUDIT_2026-12-13.md`, S-1). `serde_json`'s
+  minimum is now 1.0.157, so a vulnerable version can no longer be resolved.
+
 ## [0.6.2] — 2026-10-10
 
 A documentation release. The app, vault files, the crypto and the key-derivation paths are

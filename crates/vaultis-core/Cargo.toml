@@ -24,7 +24,7 @@ getrandom = "0.4.2"
 # can drop it (phones grant apps no mlock budget anyway — see the `mlock` feature).
 region = { version = "3.0.2", optional = true }
 serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
+serde_json = "1.0.157"
 thiserror = "2.0.18"
 zeroize = { version = "1.9.0", features = ["derive"] }
 
