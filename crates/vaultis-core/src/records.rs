@@ -971,6 +971,15 @@ pub struct Vault {
     pub generation: u64,
     #[serde(default)]
     pub last_opened_at: i64,
+    /// When a change to this vault was last committed: every `save()` and every staged
+    /// rewrite (password change, compaction) sets it; the open-time refresh of
+    /// `last_opened_at` does not, so merely opening a vault never moves it. Shown on the
+    /// Config screen. Inside the encrypted body, so it is authenticated — unlike the
+    /// plaintext `last_update_<UTC>` marker and `vault.pmv`'s mtime, which anyone with
+    /// write access to the folder can set. `0` = last written before this field existed
+    /// (`#[serde(default)]`); older releases ignore the field.
+    #[serde(default)]
+    pub last_updated_at: i64,
     /// URGENT notes (Tab 0). `#[serde(default)]` keeps vaults written before this tab
     /// existed loadable — a missing key decodes to an empty list.
     #[serde(default)]

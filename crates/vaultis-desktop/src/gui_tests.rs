@@ -1486,6 +1486,26 @@ fn every_tab_renders_in_real_egui() {
     cleanup(&path);
 }
 
+/// Config shows the vault's own authenticated "Last updated" stamp, and says plainly when a
+/// vault written before the field existed has none (rather than "never" or a 1970 date).
+#[test]
+fn config_shows_the_vaults_last_updated_time() {
+    use egui_kittest::{kittest::Queryable, Harness};
+    let (app, path) = app_unlocked("cfg-lastupd");
+    let shown = format_time(app.vault_ref().vault.last_updated_at);
+    let app = std::cell::RefCell::new(app);
+    let mut h = Harness::new_ui(|ui| app.borrow_mut().ui_config(ui));
+    h.run();
+    assert!(h.query_by_label(&shown).is_some(), "the stamp is shown: {shown}");
+    drop(h);
+    app.borrow_mut().vault.as_mut().unwrap().vault.last_updated_at = 0;
+    let mut h = Harness::new_ui(|ui| app.borrow_mut().ui_config(ui));
+    h.run();
+    assert!(h.query_by_label("not recorded yet").is_some(), "no stamp is not shown as a date");
+    drop(h);
+    cleanup(&path);
+}
+
 #[test]
 fn start_page_prefills_vault_dir_and_switches_mode_with_directory() {
     // The start page pre-fills the vault directory (the default/launch dir) and flips

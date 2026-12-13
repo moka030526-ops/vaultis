@@ -12,6 +12,14 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Added
+
+- **Config shows when the vault was last updated.** The time is stored inside the encrypted
+  vault, so it cannot be forged without the passwords (the `last_update_<UTC>` marker and the
+  file's own date can be). Saving a change or changing the passwords sets it; opening the
+  vault does not. A vault last saved by an earlier release shows "not recorded yet" until its
+  next change. The format version is unchanged: earlier releases ignore the new field.
+
 ## [0.6.2] — 2026-10-10
 
 A documentation release. The app, vault files, the crypto and the key-derivation paths are

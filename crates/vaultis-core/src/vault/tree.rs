@@ -218,6 +218,9 @@ impl OpenVault {
         // A brand-new vault written by THIS release, whatever stamp the mirror carried
         // (`export_tree` writes the source vault's own `written_by` into it).
         vault.written_by = Some(APP_VERSION.to_string());
+        // Likewise its update time: the mirror's value is unauthenticated plaintext, and
+        // encrypting it here would pass it off as authenticated.
+        vault.last_updated_at = records::unix_now();
         // The mirror is UNTRUSTED. `vault.id` becomes the AEAD AAD domain for every
         // volume/manifest, and `volume_max_size` drives partition placement — sanitize
         // both rather than adopting crafted values. The id is normally 32 random hex

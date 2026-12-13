@@ -581,7 +581,15 @@ impl OpenVault {
     // `Result<(), VaultError>` returns `()` (the empty/unit value) on success —
     // i.e. "succeeded, no data to hand back".
     pub fn save(&mut self) -> Result<(), VaultError> {
-        self.save_internal(true)
+        // Stamp the commit time into the encrypted body (see `Vault::last_updated_at`).
+        // `save_internal` only fails BEFORE the primary commits, so on an error nothing
+        // was written: restore the old stamp rather than claim an update that never landed.
+        let previous = std::mem::replace(&mut self.vault.last_updated_at, records::unix_now());
+        let result = self.save_internal(true);
+        if result.is_err() {
+            self.vault.last_updated_at = previous;
+        }
+        result
     }
 
     /// The save path. `rotate_ring` is `true` for a normal save — the outgoing

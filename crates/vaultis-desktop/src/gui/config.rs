@@ -24,6 +24,14 @@ impl GuiApp {
             ui.label(egui::RichText::new("Vault location").weak().small());
             ui.label(egui::RichText::new(self.path.display().to_string()).monospace().small());
         });
+        // Read from the decrypted (authenticated) vault — never the plaintext marker file or
+        // the file's mtime, which anyone with write access to the folder can set.
+        let updated = self.vault_ref().vault.last_updated_at;
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Last updated").weak().small());
+            let text = if updated > 0 { format_time(updated) } else { "not recorded yet".to_string() };
+            ui.label(egui::RichText::new(text).monospace().small());
+        });
         if !self.writable {
             ui.add_space(6.0);
             ui.label(

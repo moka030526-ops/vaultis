@@ -1913,6 +1913,76 @@ fn last_update_marker_does_not_break_reopen() {
     cleanup(&path);
 }
 
+/// `Vault::last_updated_at` (the Config screen's "Last updated") moves on a committed
+/// change only. The sentinel 42 is planted through the open-time refresh path
+/// (`save_internal(false)`), so every check below would fail if that path stamped it.
+#[test]
+fn last_updated_at_moves_on_a_committed_change_never_on_open() {
+    let path = tmp_path("lastupdated");
+    let start = records::unix_now();
+    let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
+    assert!(v.vault.last_updated_at >= start, "creating the vault is its first update");
+    v.vault.last_updated_at = 42;
+    v.save_internal(false).unwrap();
+    drop(v);
+    drop(OpenVault::open(path.clone(), b"a", b"b").unwrap()); // a writable open rewrites vault.pmv
+    let mut ro = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
+    assert_eq!(ro.vault.last_updated_at, 42, "opening, even for writing, is not an update");
+    assert!(ro.save().is_err());
+    assert_eq!(ro.vault.last_updated_at, 42, "a refused save claims no update");
+    drop(ro);
+    let mut v = OpenVault::open(path.clone(), b"a", b"b").unwrap();
+    v.save().unwrap();
+    assert!(v.vault.last_updated_at >= start, "a save stamps the commit time");
+    // A password change commits through `staged_rewrite`, not `save()`.
+    v.vault.last_updated_at = 42;
+    v.save_internal(false).unwrap();
+    v.change_password(b"c", b"d").unwrap();
+    assert!(v.vault.last_updated_at >= start, "a password change is an update");
+    drop(v);
+    let ro = OpenVault::open_read_only(path.clone(), b"c", b"d").unwrap();
+    assert!(ro.vault.last_updated_at >= start, "the stamp is in the encrypted body on disk");
+    cleanup(&path);
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_failed_save_does_not_move_last_updated_at() {
+    let path = tmp_path("lastupdated-fail");
+    let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
+    v.vault.last_updated_at = 42;
+    v.save_internal(false).unwrap();
+    crate::fault::fail_at("vault.write", 1);
+    let res = v.save();
+    crate::fault::clear();
+    assert!(res.is_err(), "the injected full disk fails the save");
+    assert_eq!(v.vault.last_updated_at, 42, "nothing was committed, so no update is claimed");
+    cleanup(&path);
+}
+
+/// A mirror's `vault.json` is unauthenticated plaintext: import must stamp its own time
+/// rather than encrypt, and so authenticate, whatever the mirror claims.
+#[test]
+fn import_tree_does_not_adopt_the_mirrors_last_updated_at() {
+    let path = tmp_path("imp-lastupd-src");
+    drop(OpenVault::create(path.clone(), b"o1", b"o2", fast()).unwrap());
+    let mirror = std::env::temp_dir().join(format!("pmlumirror-{}", nanos()));
+    OpenVault::export_tree(&path, b"o1", b"o2", &mirror).unwrap();
+    let json_path = mirror.join("vault.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&json_path).unwrap()).unwrap();
+    json["last_updated_at"] = serde_json::json!(253_402_300_799_i64); // forged: 9999-12-31
+    fs::write(&json_path, serde_json::to_vec(&json).unwrap()).unwrap();
+    let start = records::unix_now();
+    let dest_dir = std::env::temp_dir().join(format!("pmluimp-{}", nanos()));
+    let imported = OpenVault::import_tree(&mirror, &dest_dir.join(VAULT_FILE), b"n1", b"n2", fast()).unwrap();
+    let t = imported.vault.last_updated_at;
+    assert!(t >= start && t <= records::unix_now(), "import's own time, not the mirror's: {t}");
+    drop(imported);
+    std::fs::remove_dir_all(&mirror).ok();
+    std::fs::remove_dir_all(&dest_dir).ok();
+    cleanup(&path);
+}
+
 #[test]
 fn generation_increments_and_is_surfaced() {
     let path = tmp_path("gen");

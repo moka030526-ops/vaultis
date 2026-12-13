@@ -731,6 +731,7 @@ fn every_core_record_collection_is_reachable_through_the_ffi() {
         written_by: _,
         generation: _,
         last_opened_at: _,
+        last_updated_at: _,
         id: _,
         settings: _,
         audit: _,

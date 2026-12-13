@@ -123,6 +123,7 @@ impl OpenVault {
         // caller's transform, write it, then mark the staging complete with READY.
         let mut staged_vault = self.vault.clone();
         staged_vault.generation = staged_vault.generation.saturating_add(1);
+        staged_vault.last_updated_at = records::unix_now();
         // The staged volume was just re-encrypted from the (tombstone-filtered) live
         // ids, so no tombstoned frame exists on disk anymore — drop the tombstones so
         // the set can't grow without bound across rekeys/compactions.

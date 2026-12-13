@@ -60,6 +60,7 @@ fn committed_v4_vault_still_opens_and_header_prefix_is_pinned() {
     copy_dir(&fixture, &work);
     let ov = OpenVault::open_read_only(work.join("vault.pmv"), b"golden-pw-one", b"golden-pw-two")
         .expect("a v4 vault written by an earlier build must still open with today's reader");
+    assert_eq!(ov.vault.last_updated_at, 0, "an old release wrote no update time: shown as not recorded");
 
     let acc = ov
         .vault
@@ -105,6 +106,7 @@ fn an_old_release_vault_gets_one_safety_copy_on_its_first_writable_open() {
         .expect("an old vault must open for writing with today's code");
     let copy = ov.safety_copy().expect("an unstamped (older) vault is copied first").to_path_buf();
     assert_eq!(ov.vault.written_by.as_deref(), Some(APP_VERSION));
+    assert_eq!(ov.vault.last_updated_at, 0, "upgrading by opening invents no update time");
     drop(ov);
 
     assert!(copy.starts_with(root.join(SAFETY_DIR)), "{}", copy.display());

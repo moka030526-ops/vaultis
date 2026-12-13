@@ -109,6 +109,8 @@ Vault
 ├── version: u8                  // schema version (currently 4)
 ├── id: String                   // random; binds this vault's manifests + volumes
 ├── last_opened_at: i64          // set on each successful unlock (req. 6)
+├── last_updated_at: i64         // last committed change (save, password change, compaction);
+│                                //   never moved by an open; 0 = before the field (Config screen)
 ├── generation: u64              // monotonic write counter (rollback hint, §9.12)
 ├── urgent:        Vec<Urgent>        // Tab 0 (first): title, description (free text)
 ├── instructions:  Vec<Instruction>   // Tab 1: title, description
