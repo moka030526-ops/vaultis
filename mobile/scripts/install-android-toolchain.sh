@@ -51,15 +51,20 @@ log "sdkmanager: $("$SDKM" --version 2>/dev/null || echo '?')"
 log "accepting licenses..."
 yes | "$SDKM" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
 
-log "discovering newest NDK + build-tools..."
+log "finding the app's pinned NDK + the newest build-tools..."
 "$SDKM" --sdk_root="$SDK" --list 2>/dev/null > "$TOOLS/sdk-list.txt" || true
-NDK="$(grep -oE 'ndk;[0-9.]+' "$TOOLS/sdk-list.txt" | sort -V | tail -1 || true)"
-BT="$(grep -oE 'build-tools;[0-9.]+' "$TOOLS/sdk-list.txt" | sort -V | tail -1 || true)"
+# The NDK is the one the app pins (`ndkVersion` in composeApp/build.gradle.kts), so the
+# Rust cross-build and Gradle use the same one. Package ids are matched whole: reading
+# `build-tools;38.0.0-rc1` as a `38.0.0` that does not exist made sdkmanager refuse
+# the whole install.
+APP_GRADLE="$(dirname "${BASH_SOURCE[0]}")/../composeApp/build.gradle.kts"
+NDK="$(sed -nE 's/^ *ndkVersion = "([0-9.]+)".*/ndk;\1/p' "$APP_GRADLE" 2>/dev/null | head -1 || true)"
+BT="$(awk '$1 ~ /^build-tools;[0-9.]+$/ { print $1 }' "$TOOLS/sdk-list.txt" | sort -V | tail -1 || true)"
 [ -z "$NDK" ] && NDK="ndk;27.2.12479018"
 [ -z "$BT" ]  && BT="build-tools;35.0.0"
 log "installing platform-tools, platforms;android-35, $BT, $NDK ..."
 "$SDKM" --sdk_root="$SDK" "platform-tools" "platforms;android-35" "$BT" "$NDK"
-NDK_DIR="$(ls -d "$SDK"/ndk/* 2>/dev/null | sort -V | tail -1 || true)"
+NDK_DIR="$SDK/ndk/${NDK#ndk;}"
 log "NDK installed at: ${NDK_DIR:-<none>}"
 
 # --- 4. Rust targets + cargo-ndk ------------------------------------------

@@ -220,15 +220,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Gobley cross-builds the Rust cdylib for each ABI, generates the Kotlin
       # UniFFI bindings, and assembles the APK. Reuses the audited vaultis-core.
-      #
-      # Rust 1.100 moved build-script output inside cargo's build dir. Gobley 0.3.7
-      # (its newest release) still reads the old path and fails with a
-      # FileNotFoundException on `build/<crate>/<hash>/output`, so ask cargo for its
-      # old layout. If a later cargo drops this temporary opt-out before Gobley
-      # catches up, pin this job's toolchain to 1.99.1, the last old-layout release.
       - name: Build the debug APK
-        env:
-          __CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT: '1'
         run: mobile/gradlew -p mobile :composeApp:assembleDebug --no-daemon --stacktrace
       - uses: actions/upload-artifact@v6
         with:

@@ -12,6 +12,20 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Fixed
+
+- **CodeQL's Kotlin scan builds the Android app again.** Its automatic build has failed
+  since Rust 1.100 reached GitHub's runners (2026-12-09), for the reason in 0.7.0's Android
+  entry, and it reads neither the CI file nor the build instructions. The Android Gradle
+  build now passes cargo's old-layout switch to every cargo command itself, so CI, CodeQL
+  and a local build all get it without setting anything; CI and the instructions no
+  longer set it.
+- **The Android toolchain installer finishes again.** `install-android-toolchain.sh`
+  read the new `build-tools;38.0.0-rc1` preview as a `38.0.0` that does not exist, and
+  sdkmanager refused the whole install, so a fresh run stopped before the Rust targets
+  and `env.sh`. It now matches package ids whole, and installs the NDK the app pins
+  instead of the newest one, which no longer matched the pin.
+
 ## [0.7.0] — 2026-12-13
 
 A feature release. The vault format (v4), the crypto and the key-derivation paths are

@@ -1,4 +1,5 @@
 import gobley.gradle.GobleyHost
+import gobley.gradle.cargo.tasks.CargoTask
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -16,6 +17,16 @@ cargo {
     // module. Gobley runs `cargo locate-project` here to find the manifest and
     // cross-builds the cdylib for the Android ABIs (and the iOS staticlib on a Mac).
     packageDirectory = layout.projectDirectory.dir("../../crates/vaultis-ffi")
+}
+
+// Rust 1.100 moved each build script's output inside cargo's build dir
+// (`build/<crate>/<hash>/run/stdout`). Gobley 0.3.7, its newest release, still reads
+// `build/<crate>-<hash>/output` and fails with a FileNotFoundException, so every cargo
+// command it runs asks cargo for its old layout. Set here rather than in the shell, so
+// CI, CodeQL's automatic build and a local build all get it. Harmless on older Rust. If
+// a later cargo drops this temporary opt-out before Gobley catches up, pin Rust 1.99.1.
+tasks.withType<CargoTask>().configureEach {
+    additionalEnvironment.put("__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT", "1")
 }
 
 uniffi {
@@ -59,7 +70,8 @@ kotlin {
 android {
     namespace = "com.vaultis"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
-    // Matches the NDK installed by mobile/scripts/install-android-toolchain.sh.
+    // mobile/scripts/install-android-toolchain.sh reads this line and installs exactly this
+    // NDK; CI installs it by name in .github/workflows/ci.yml. Bump both together.
     ndkVersion = "30.0.14904198"
 
     defaultConfig {
