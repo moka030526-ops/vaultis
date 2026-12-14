@@ -635,6 +635,21 @@ fn every_theme_is_distinct_and_its_accent_is_visible() {
     assert_eq!(ids.len(), Theme::ALL.len());
 }
 
+/// Each mode's application ID is the name of that mode's Linux launcher: it is how a
+/// Wayland desktop finds the running window's icon. Renaming a launcher in
+/// install-shortcuts.sh without changing `app_id` would quietly lose it.
+#[test]
+fn app_ids_name_the_linux_launchers() {
+    const SCRIPT: &str = include_str!("../../../packaging/linux/install-shortcuts.sh");
+    for (writable, launcher) in [(false, "vaultis.desktop"), (true, "vaultis-edit.desktop")] {
+        assert_eq!(format!("{}.desktop", app_id(writable)), launcher);
+        assert!(
+            SCRIPT.contains(&format!("\"$apps_dir/{launcher}\"")),
+            "install-shortcuts.sh no longer writes {launcher}"
+        );
+    }
+}
+
 /// The window icon must actually DECODE. `with_icon(window_icon().unwrap_or_default())`
 /// fails silently by design — a broken asset just yields the platform default — so
 /// without this test, regenerating the PNG in a non-RGBA8 format (or moving it) would

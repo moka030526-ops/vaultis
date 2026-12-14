@@ -656,6 +656,14 @@ pub(super) fn window_icon() -> Option<egui::IconData> {
     Some(egui::IconData { rgba: buf, width: info.width, height: info.height })
 }
 
+/// The window's application ID: `vaultis`, or `vaultis-edit` in edit mode, the names of
+/// the two Linux launchers that packaging/linux/install-shortcuts.sh writes. A Wayland
+/// desktop shows a running window with the icon and name of the launcher named after its
+/// ID; X11 desktops show the window icon above. Other systems ignore it.
+pub(super) fn app_id(writable: bool) -> &'static str {
+    if writable { "vaultis-edit" } else { "vaultis" }
+}
+
 /// Apply a theme to the egui context: its palette AND the shared typography and
 /// spacing rules. Called once before the first frame and again whenever the user
 /// picks a different theme.

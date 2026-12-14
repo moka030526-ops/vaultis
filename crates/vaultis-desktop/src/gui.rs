@@ -77,7 +77,8 @@ pub fn run(path: std::path::PathBuf, writable: bool) -> anyhow::Result<()> {
             .with_title("vaultis")
             // `with_icon` takes IconData directly; a decode failure yields None and the
             // platform default, so a bad asset can never stop the window opening.
-            .with_icon(window_icon().unwrap_or_default()),
+            .with_icon(window_icon().unwrap_or_default())
+            .with_app_id(app_id(writable)),
         ..Default::default()
     };
     eframe::run_native(

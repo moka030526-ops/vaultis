@@ -29,6 +29,11 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ### Fixed
 
+- **The icon of a running window on Linux.** The window now gives the desktop its
+  application ID, `vaultis`, or `vaultis-edit` in edit mode: the names of the two
+  launchers the installer writes. Wayland desktops match a running window to its
+  launcher by this ID and show the launcher's icon and name; without it, they could show
+  a generic icon in the dock and the app switcher.
 - **The Linux installer's example release.** After installing, `get_vaultis.sh`
   suggested `bash get_vaultis.sh v0.4.0` to install a specific release, but no release
   before 0.8.0 has a Linux package. Its examples now use v0.8.0.
