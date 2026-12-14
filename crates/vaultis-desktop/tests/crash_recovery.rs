@@ -83,6 +83,22 @@ fn setup(dir: &Path) {
     assert!(run_crashop(dir, "setup", None), "setup should succeed");
 }
 
+/// `crashop verify` is the verdict of the power-loss run (`tests/dmflakey_powerloss.sh`),
+/// so it must pass a vault whose referenced document is doc-one and fail one whose is not.
+/// After a clean merge the first referenced document is doc-two.
+#[test]
+fn verify_passes_doc_one_and_fails_any_other_document() {
+    let dir = tmp_dir("verify");
+    setup(&dir);
+    assert!(run_crashop(&dir, "verify", None), "the committed doc-one verifies");
+    let merged = tmp_dir("verify-merged");
+    assert!(run_crashop(&merged, "setup_merge", None) && run_crashop(&merged, "merge", None));
+    assert_eq!(referenced_doc(&OpenVault::open(vault_pmv(&merged), b"a", b"b").unwrap()), doc_two());
+    assert!(!run_crashop(&merged, "verify", None), "doc-two must not pass as doc-one");
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::remove_dir_all(&merged).ok();
+}
+
 #[test]
 fn force_kill_after_volume_append_recovers() {
     let dir = tmp_dir("vol");
