@@ -1140,7 +1140,10 @@ not an attacker with code execution in your session. Keep the host patched, the
 disk full-disk-encrypted, and the vault closed when unattended.
 
 ### 9.15 Distributing the binary — integrity is the user's responsibility
-The build is reproducible from source, but the project does not ship a signed
+The build is reproducible from source: the same commit and toolchain, built from a
+`CARGO_HOME` at the same path, give a byte-identical program. The path matters because the
+program records where each dependency's source was, under `CARGO_HOME` (the deep audit of
+2026-12-13 round 3 counted 882 such strings). The project does not ship a signed
 binary. Recipients should verify the app before they run it: publish a SHA-256 checksum
 alongside it (`sha256sum target/release/vaultis-gui` on Linux, `Get-FileHash` on
 Windows) and, ideally, **code-sign** the Windows `vaultis-gui.exe` (a GUI-subsystem

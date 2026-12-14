@@ -619,11 +619,11 @@ sudo tests/dmflakey_powerloss.sh              # real power-loss test (dm-flakey;
 ```
 
 **Test counts (2026-12-13).** `scripts/test.sh` runs every CI configuration: the
-default one ran **619** tests (one skipped: the `#[ignore]`d ThreadSanitizer reproducer,
-run separately — see below); fault-injection **628**, adding the feature-gated fault
-tests, the **25** `tests/crash_recovery.rs` integration tests (a force-kill harness —
+default one ran **623** tests (one skipped: the `#[ignore]`d ThreadSanitizer reproducer,
+run separately — see below); fault-injection **633**, adding the feature-gated fault
+tests, the **26** `tests/crash_recovery.rs` integration tests (a force-kill harness —
 see below) and the cross-process lock test; the mobile feature set **408** core + **37**
-FFI; and the release build **619**. All green, clippy is clean with `-D warnings` across
+FFI; and the release build **623**. All green, clippy is clean with `-D warnings` across
 all targets and features, and `cargo audit` reports **0 vulnerabilities across 508
 dependencies**. The dedicated hardening pass (adversarial review +
 mutation testing + fuzzing + supply-chain) is written up in
