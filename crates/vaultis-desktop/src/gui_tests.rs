@@ -3495,6 +3495,56 @@ fn the_compaction_section_is_offered_only_in_edit_mode_and_confirms_first() {
     }
 }
 
+/// The three compaction buttons, clicked: Preview reports and writes nothing, "Compact
+/// now…" only asks, and the confirming Compact is the one that compacts. The date box
+/// is live only while "Older than" is chosen.
+#[test]
+fn preview_writes_nothing_and_only_the_confirmed_compact_compacts() {
+    use egui_kittest::{kittest::{by, NodeT as _, Queryable}, Harness};
+
+    let (mut app, path, _) = app_with_garbage("compact-buttons", 2);
+    app.compact.backup_first = false;
+    let opts = app.compact_options().unwrap();
+    let pending = app.vault_ref().compact_dry_run(&opts).bytes_reclaimed;
+    assert!(pending > 0, "the fixture left blocks to free");
+    let app = std::cell::RefCell::new(app);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1000.0, 2400.0))
+        .with_max_steps(64)
+        .build_ui(|ui| app.borrow_mut().render(ui));
+    h.try_run().expect("the Config screen settles");
+    let left = |app: &std::cell::RefCell<GuiApp>| app.borrow().vault_ref().compact_dry_run(&opts).bytes_reclaimed;
+
+    h.get_by_label("Preview").click();
+    h.try_run().expect("settles after previewing");
+    let status = app.borrow().status.clone();
+    assert!(status.starts_with("Compacting would free "), "{status}");
+    assert_eq!(left(&app), pending, "Preview wrote nothing");
+    assert!(!app.borrow().compact.armed, "Preview does not ask for confirmation");
+
+    h.get_by_label("Compact now…").click();
+    h.try_run().expect("settles after arming");
+    assert_eq!(left(&app), pending, "asking writes nothing");
+    h.get_by_label("Compact").click();
+    h.try_run().expect("settles after compacting");
+    let status = app.borrow().status.clone();
+    assert!(status.starts_with("Compacted: freed "), "{status}");
+    assert!(!app.borrow().compact.armed);
+    assert_eq!(left(&app), 0, "the confirmed Compact ran");
+
+    // The text box itself, not the text-run node egui puts under it with the same value.
+    let date_box = || by().value("2001-02-03").role(egui::accesskit::Role::TextInput);
+    app.borrow_mut().compact.history = true;
+    app.borrow_mut().compact.before = "2001-02-03".into();
+    h.try_run().expect("settles with the history choices showing");
+    assert!(h.get(date_box()).accesskit_node().is_disabled(), "“All of it” is chosen, so the date is not used");
+    h.get_by_label("Older than").click();
+    h.try_run().expect("settles after choosing a date");
+    assert!(!app.borrow().compact.history_all);
+    assert!(!h.get(date_box()).accesskit_node().is_disabled());
+    cleanup(&path);
+}
+
 #[test]
 fn sizes_are_shown_in_the_largest_unit_that_keeps_them_readable() {
     let cases: [(u64, &str); 9] = [
