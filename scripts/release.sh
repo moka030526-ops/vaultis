@@ -5,11 +5,11 @@
 #   scripts/release.sh [VERSION] [--dry-run] [--yes] [--no-watch]
 #                      [--allow-prerelease]
 #
-# A release IS a tag push: .github/workflows/release.yml fires on `v*`, builds
-# vaultis-gui.exe on a windows-latest runner, zips it with the two icons and
-# make-shortcuts.ps1, and publishes that zip plus its .sha256 as a GitHub
-# Release. get_vaultis.bat then installs whatever /releases/latest points at — so a
-# bad tag is not a local mistake, it is the thing every user downloads next.
+# A release IS a tag push: .github/workflows/release.yml fires on `v*`, builds the
+# Windows, macOS and Linux packages on GitHub's runners, and publishes them, each with
+# its .sha256, as a GitHub Release. get_vaultis.bat then installs whatever
+# /releases/latest points at — so a bad tag is not a local mistake, it is the thing
+# every user downloads next.
 #
 # Which is what this script is for. Pushing the tag is one command; the checks that
 # have to pass FIRST are the part worth automating:
@@ -31,8 +31,8 @@
 #                       in crates/vaultis-desktop/Cargo.toml, which is the release's
 #                       source of truth for it.
 #   --dry-run           run the SAME workflow through workflow_dispatch instead: it
-#                       builds and uploads the zip as a run artifact and publishes
-#                       nothing. No tag is created. Use this to check the packaging
+#                       builds the packages, uploads them as run artifacts, and
+#                       publishes nothing. No tag is created. Use this to check the packaging
 #                       before committing to a version number.
 #   --yes               skip the confirmation prompt, for an unattended run.
 #   --no-watch          push the tag and exit, instead of waiting for the build.
@@ -333,7 +333,7 @@ if [[ "$dry_run" == 1 ]]; then
     if [[ "$watch" == 1 ]]; then
         follow "$branch" workflow_dispatch
         echo
-        echo "The zip and its .sha256 are attached to that run as an artifact:"
+        echo "The packages and their .sha256 files are attached to that run as artifacts:"
         echo "  gh run download \$(gh run list --workflow $WORKFLOW --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId')"
     else
         echo "==> Dispatched. Follow it with:  gh run watch"

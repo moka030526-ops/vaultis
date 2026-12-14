@@ -3,9 +3,10 @@
 setlocal EnableExtensions
 
 REM ==========================================================================
-REM Self-contained setup script for vaultis, for Windows AND macOS.
+REM Self-contained setup script for vaultis, for Windows, macOS AND Linux.
 REM   Windows: double-click it.
 REM   macOS:   in Terminal, run   bash get_vaultis.bat
+REM   Linux:   in a terminal, run   bash get_vaultis.bat
 REM
 REM Downloads the latest released build and puts two shortcuts on your Desktop.
 REM Pass a tag to install that exact release instead -- get_vaultis.bat v0.2.1 --
@@ -32,11 +33,11 @@ REM bottom. cmd.exe never reads that far -- the header ends at "exit /b" -- so
 REM the two languages never collide. Edit the PowerShell part as an ordinary
 REM script; just keep the marker line intact.
 REM
-REM It is a bash script too, for the Mac. The FIRST LINE is the whole trick: cmd.exe
-REM reads a line starting with ':' as a label and skips it, while bash reads ':' as
-REM a no-op and runs the rest -- which cuts the section from the ":SHBEGIN:" marker
-REM up to the PowerShell marker out of this file, strips the CRLF line endings this
-REM file must have for cmd (.gitattributes), and execs bash on it. So bash never
+REM It is a bash script too, for macOS and Linux. The FIRST LINE is the whole trick:
+REM cmd.exe reads a line starting with ':' as a label and skips it, while bash reads
+REM ':' as a no-op and runs the rest -- which cuts the section from the ":SHBEGIN:"
+REM marker up to the PowerShell marker out of this file, strips the CRLF line endings
+REM this file must have for cmd (.gitattributes), and execs bash on it. So bash never
 REM reads past line 1 either. Rules for keeping all three working:
 REM   * line 1 must stay line 1, and must end in '#' so its CR is inside a comment;
 REM   * it must not contain the PowerShell marker literally (hence the [B]): the
@@ -130,9 +131,11 @@ REM parentheses out of the echo text: they would end the block early.
 
 #:SHBEGIN:
 # ==========================================================================
-# The macOS installer (bash). Reached only through line 1 of this file; see the
-# header. Same job as the PowerShell section below, the Mac way: download the
-# release's vaultis.app, verify it, and put it in Applications.
+# The macOS and Linux installer (bash). Reached only through line 1 of this file;
+# see the header. Same job as the PowerShell section below, each system's way:
+# download the release's package for this machine, verify it, and install it --
+# vaultis.app into Applications on a Mac, the program folder into
+# ~/.local/opt/vaultis on Linux.
 #
 #   bash get_vaultis.bat                     latest release, asks where
 #   bash get_vaultis.bat v0.4.0              that exact release
@@ -142,18 +145,42 @@ REM parentheses out of the echo text: they would end the block early.
 set -euo pipefail
 
 REPO="moka030526-ops/vaultis"
-# Matched by pattern, not guessed: the asset carries its version. See the Windows side.
-ASSET_RE='^vaultis-.*-macos-universal\.zip$'
 # A vault's on-disk fingerprints -- the same list, and the same rule, as the Windows
 # side: never install into, replace or delete anything that holds one.
 VAULT_MARKERS=(vault.pmv manifest volume vaultis.lock)
 BUNDLE_ID="dev.vaultis.vaultis"
+# The oldest C library the Linux package runs on: the one in the Ubuntu 22.04 container
+# the release job builds it in (.github/workflows/release.yml). Keep the two in step.
+MIN_GLIBC="2.35"
 
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
-if [ "$(uname -s)" != "Darwin" ]; then
-    die "this installer is for Windows and macOS. On Linux, build from source: scripts/build.sh"
-fi
+# Matched by pattern, not guessed: the asset carries its version. See the Windows side.
+OS=$(uname -s)
+case "$OS" in
+    Darwin)
+        ASSET_RE='^vaultis-.*-macos-universal\.zip$'
+        PACKAGE_KIND="macOS"
+        ;;
+    Linux)
+        if [ "$(uname -m)" != x86_64 ]; then
+            die "there is no vaultis package for $(uname -m) Linux. Build it from source: scripts/build.sh"
+        fi
+        # A program linked against a newer C library than the system has does not start
+        # at all, and says so only by naming a symbol version. Say it plainly instead,
+        # before downloading anything. musl systems have no glibc version to report.
+        GLIBC=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{ print $2 }') || GLIBC=""
+        if [ -z "$GLIBC" ] ||
+            [ "$(printf '%s\n%s\n' "$MIN_GLIBC" "$GLIBC" | sort -V | head -n 1)" != "$MIN_GLIBC" ]; then
+            die "the vaultis Linux package needs glibc $MIN_GLIBC or newer${GLIBC:+; this system has $GLIBC}. Build it from source instead: scripts/build.sh"
+        fi
+        ASSET_RE='^vaultis-.*-linux-x86_64\.tar\.gz$'
+        PACKAGE_KIND="Linux"
+        ;;
+    *)
+        die "this installer is for Windows, macOS and Linux."
+        ;;
+esac
 
 looks_like_vault() {
     local m
@@ -168,55 +195,135 @@ is_vaultis_app() {
         [ "$(plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null)" = "$BUNDLE_ID" ]
 }
 
+# Linux: a folder is a vaultis install iff it holds the program. Checking the program
+# rather than any other name means a folder that merely has a copy of this script in it
+# -- Downloads, typically -- is never mistaken for an install. The Windows rule.
+is_vaultis_install() {
+    [ -f "$1/vaultis-gui" ] && [ ! -L "$1/vaultis-gui" ]
+}
+
+# Linux: the user's own data that can sit directly in the install folder when it is
+# also the vault root -- the vault files, and prefs.json (see launch.rs). None of these
+# is in the package, but an existing one always wins over a package file of that name.
+is_user_data_name() {
+    local n
+    for n in "${VAULT_MARKERS[@]}" prefs.json; do
+        if [ "$1" = "$n" ]; then return 0; fi
+    done
+    return 1
+}
+
+# Linux: true when $1 is what an earlier update left as previous/ -- a folder holding
+# nothing but files named like this package's, and version.txt. Anything else in it is
+# somebody's, and a folder of theirs that happens to be called "previous" is not this
+# installer's to delete. Reads $NEW, the unpacked package.
+is_previous_copy() {
+    local entry name
+    if [ ! -d "$1" ] || [ -L "$1" ] || looks_like_vault "$1"; then return 1; fi
+    for entry in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+        if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then continue; fi
+        name=${entry##*/}
+        if [ ! -f "$entry" ] || [ -L "$entry" ]; then return 1; fi
+        if [ "$name" != version.txt ] && [ ! -f "$NEW/$name" ]; then return 1; fi
+    done
+    return 0
+}
+
+sha256_of() {
+    # shasum is what a stock Mac has; Linux has sha256sum, and shasum only beside Perl.
+    if [ "$OS" = Darwin ]; then shasum -a 256 "$1"; else sha256sum "$1"; fi | awk '{ print $1 }'
+}
+
 TAG=${1:-}
 CHOSEN=${2:-}
 
 # ------------------------------------------------------------------ where to install
 
-# /Applications is where Mac apps go and is writable by any admin account; a standard
-# account falls back to ~/Applications, which macOS also lists as an Applications folder.
-if [ -w /Applications ]; then DEFAULT_DIR=/Applications; else DEFAULT_DIR="$HOME/Applications"; fi
+if [ "$OS" = Darwin ]; then
+    # /Applications is where Mac apps go and is writable by any admin account; a standard
+    # account falls back to ~/Applications, which macOS also lists as an Applications folder.
+    if [ -w /Applications ]; then DEFAULT_DIR=/Applications; else DEFAULT_DIR="$HOME/Applications"; fi
+    PLACE_HINT="Or type a folder (vaultis.app is put inside it)."
+else
+    # Per-user, so nothing here needs root: ~/.local/opt is the per-user counterpart of
+    # /opt. Not ~/.local/share/vaultis, which is the app's own data folder and, on Linux,
+    # where a vault goes by default.
+    DEFAULT_DIR="$HOME/.local/opt/vaultis"
+    PLACE_HINT="Or type a folder (a 'vaultis' subfolder is created inside it)."
+fi
 
 if [ -z "$CHOSEN" ] && [ -t 0 ]; then
     echo
     echo "Where should vaultis be installed?"
     echo "  Press Enter for the usual place:  $DEFAULT_DIR"
-    echo "  Or type a folder (vaultis.app is put inside it)."
+    echo "  $PLACE_HINT"
     read -r -p "Folder: " CHOSEN || CHOSEN=""
 fi
 CHOSEN=${CHOSEN#\"}; CHOSEN=${CHOSEN%\"}
 CHOSEN=${CHOSEN/#\~/$HOME}
 if [ -z "$CHOSEN" ]; then CHOSEN=$DEFAULT_DIR; fi
 
-CHOSEN_TRIMMED=${CHOSEN%/}
-if [[ "$CHOSEN_TRIMMED" == *.app ]] || is_vaultis_app "$CHOSEN"; then
-    # An .app path was given: only an existing vaultis.app may be named directly, and it
-    # is upgraded in place.
-    is_vaultis_app "$CHOSEN" || die "'$CHOSEN' is not an installed vaultis.app."
-    APP="$(cd "$CHOSEN" && pwd)"
-    PARENT=$(dirname "$APP")
-else
-    if [ -e "$CHOSEN" ] && looks_like_vault "$CHOSEN"; then
-        die "'$CHOSEN' looks like a vault. Refusing to install into a vault folder -- choose somewhere else."
+if [ "$OS" = Darwin ]; then
+    CHOSEN_TRIMMED=${CHOSEN%/}
+    if [[ "$CHOSEN_TRIMMED" == *.app ]] || is_vaultis_app "$CHOSEN"; then
+        # An .app path was given: only an existing vaultis.app may be named directly, and it
+        # is upgraded in place.
+        is_vaultis_app "$CHOSEN" || die "'$CHOSEN' is not an installed vaultis.app."
+        APP="$(cd "$CHOSEN" && pwd)"
+        PARENT=$(dirname "$APP")
+    else
+        if [ -e "$CHOSEN" ] && looks_like_vault "$CHOSEN"; then
+            die "'$CHOSEN' looks like a vault. Refusing to install into a vault folder -- choose somewhere else."
+        fi
+        mkdir -p "$CHOSEN" || die "could not create '$CHOSEN'."
+        PARENT="$(cd "$CHOSEN" && pwd)"
+        APP="$PARENT/vaultis.app"
     fi
-    mkdir -p "$CHOSEN" || die "could not create '$CHOSEN'."
-    PARENT="$(cd "$CHOSEN" && pwd)"
-    APP="$PARENT/vaultis.app"
-fi
-[ -w "$PARENT" ] || die "'$PARENT' is not writable by you. Choose a folder you own, such as ~/Applications."
+    [ -w "$PARENT" ] || die "'$PARENT' is not writable by you. Choose a folder you own, such as ~/Applications."
 
-if [ -e "$APP" ]; then
-    is_vaultis_app "$APP" || die "'$APP' exists and is not vaultis. Refusing to replace it."
-    # Nothing of the user's belongs inside the bundle -- the app keeps the practice vault
-    # and its own settings in ~/Library/Application Support -- but replacing a bundle
-    # deletes everything in it, so a vault somebody put there anyway stops the install.
-    STRAY=$(find "$APP" \( -name vault.pmv -o -name vaultis.lock \) \
-        -not -path "$APP/Contents/Resources/sample-vault/*" -print -quit 2>/dev/null || true)
-    if [ -n "$STRAY" ]; then
-        die "'$APP' contains a vault ($STRAY). Move it out of the app before updating."
+    if [ -e "$APP" ]; then
+        is_vaultis_app "$APP" || die "'$APP' exists and is not vaultis. Refusing to replace it."
+        # Nothing of the user's belongs inside the bundle -- the app keeps the practice vault
+        # and its own settings in ~/Library/Application Support -- but replacing a bundle
+        # deletes everything in it, so a vault somebody put there anyway stops the install.
+        STRAY=$(find "$APP" \( -name vault.pmv -o -name vaultis.lock \) \
+            -not -path "$APP/Contents/Resources/sample-vault/*" -print -quit 2>/dev/null || true)
+        if [ -n "$STRAY" ]; then
+            die "'$APP' contains a vault ($STRAY). Move it out of the app before updating."
+        fi
     fi
+    echo "Installing to: $APP"
+else
+    # The Windows rules, in the Windows order.
+    if [ -e "$CHOSEN" ] && [ ! -d "$CHOSEN" ]; then
+        die "'$CHOSEN' is a file, not a folder."
+    elif [ "$CHOSEN" = "$DEFAULT_DIR" ]; then
+        DEST_DIR=$CHOSEN
+    elif is_vaultis_install "$CHOSEN"; then
+        # Already an install: upgrade it in place rather than burying a second copy in a
+        # vaultis subfolder of it. Checked before the vault guard, because some people keep
+        # their vault right beside the program -- theirs to choose -- and the copy below
+        # never overwrites a vault or prefs.json.
+        DEST_DIR=$CHOSEN
+        echo "That folder already holds vaultis -- upgrading it in place."
+    elif looks_like_vault "$CHOSEN"; then
+        die "'$CHOSEN' looks like a vault. Refusing to install into a vault folder -- choose somewhere else."
+    else
+        # Anything else gets a subfolder, so this never scatters files through a folder
+        # the user keeps other things in.
+        DEST_DIR="${CHOSEN%/}/vaultis"
+    fi
+    if [ -e "$DEST_DIR" ] && [ ! -d "$DEST_DIR" ]; then
+        die "'$DEST_DIR' is a file, not a folder."
+    fi
+    if [ -d "$DEST_DIR" ] && ! is_vaultis_install "$DEST_DIR" && looks_like_vault "$DEST_DIR"; then
+        die "'$DEST_DIR' looks like a vault. Refusing to install into a vault folder -- choose somewhere else."
+    fi
+    mkdir -p "$DEST_DIR" || die "could not create '$DEST_DIR'."
+    DEST="$(cd "$DEST_DIR" && pwd)"
+    [ -w "$DEST" ] || die "'$DEST' is not writable by you. Choose a folder you own."
+    echo "Installing to: $DEST"
 fi
-echo "Installing to: $APP"
 
 # ------------------------------------------------------------------ find the release
 
@@ -242,28 +349,28 @@ fi
 # of its URL, so that is all this needs.
 RELEASE_TAG=$(printf '%s\n' "$JSON" | grep -oE '"tag_name": *"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
 URLS=$(printf '%s\n' "$JSON" | grep -oE '"browser_download_url": *"[^"]*"' | sed 's/.*"\([^"]*\)"$/\1/')
-ZIP_URL=""
+PKG_URL=""
 while IFS= read -r u; do
-    if [[ "${u##*/}" =~ $ASSET_RE ]]; then ZIP_URL=$u; break; fi
+    if [[ "${u##*/}" =~ $ASSET_RE ]]; then PKG_URL=$u; break; fi
 done <<< "$URLS"
-[ -n "$ZIP_URL" ] || die "release $RELEASE_TAG has no macOS package. See https://github.com/$REPO/releases"
-grep -qxF "$ZIP_URL.sha256" <<< "$URLS" ||
-    die "release $RELEASE_TAG ships ${ZIP_URL##*/} with no .sha256 beside it. Refusing to install a download that cannot be verified."
-echo "Found $RELEASE_TAG: ${ZIP_URL##*/}"
+[ -n "$PKG_URL" ] || die "release $RELEASE_TAG has no $PACKAGE_KIND package. See https://github.com/$REPO/releases"
+grep -qxF "$PKG_URL.sha256" <<< "$URLS" ||
+    die "release $RELEASE_TAG ships ${PKG_URL##*/} with no .sha256 beside it. Refusing to install a download that cannot be verified."
+echo "Found $RELEASE_TAG: ${PKG_URL##*/}"
 
 # ------------------------------------------------------------------ download and verify
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/vaultis-dl.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-ZIP="$WORK/${ZIP_URL##*/}"
+PKG="$WORK/${PKG_URL##*/}"
 
-echo "Downloading ${ZIP_URL##*/}..."
-curl -fL --progress-bar -o "$ZIP" "$ZIP_URL"
-curl -fsSL -o "$ZIP.sha256" "$ZIP_URL.sha256"
+echo "Downloading ${PKG_URL##*/}..."
+curl -fL --progress-bar -o "$PKG" "$PKG_URL"
+curl -fsSL -o "$PKG.sha256" "$PKG_URL.sha256"
 
 echo "Verifying the download..."
-EXPECTED=$(awk '{ print tolower($1); exit }' "$ZIP.sha256")
-ACTUAL=$(shasum -a 256 "$ZIP" | awk '{ print $1 }')
+EXPECTED=$(awk '{ print tolower($1); exit }' "$PKG.sha256")
+ACTUAL=$(sha256_of "$PKG")
 if [ "$EXPECTED" != "$ACTUAL" ]; then
     die "the download does not match its published checksum. Refusing to install it.
   expected: $EXPECTED
@@ -271,62 +378,202 @@ if [ "$EXPECTED" != "$ACTUAL" ]; then
 fi
 # The same honest limit as on Windows: this proves the bytes arrived intact, not who
 # made them. On a Mac the code signature below is what can say that -- when the
-# release is signed with a Developer ID rather than ad hoc.
+# release is signed with a Developer ID rather than ad hoc. The Linux package is not
+# signed, so there this is the whole check.
 echo "Checksum OK."
 
-ditto -x -k "$ZIP" "$WORK/stage"
-NEW="$WORK/stage/vaultis.app"
-is_vaultis_app "$NEW" || die "the package does not contain vaultis.app."
-codesign --verify --strict "$NEW" 2>/dev/null ||
-    die "the app's code signature does not verify. Refusing to install it."
+if [ "$OS" = Darwin ]; then
+    ditto -x -k "$PKG" "$WORK/stage"
+    NEW="$WORK/stage/vaultis.app"
+    is_vaultis_app "$NEW" || die "the package does not contain vaultis.app."
+    codesign --verify --strict "$NEW" 2>/dev/null ||
+        die "the app's code signature does not verify. Refusing to install it."
 
-# ------------------------------------------------------------------ install
+    # -------------------------------------------------------------- install (macOS)
 
-if pgrep -qf "$APP/Contents/MacOS/vaultis-gui"; then
+    if pgrep -qf "$APP/Contents/MacOS/vaultis-gui"; then
+        echo "  (vaultis is open -- it keeps running the old version until you quit it)"
+    fi
+
+    # Copied in under a temporary name first, then swapped, so an interrupted install never
+    # leaves a half-copied app under the real name.
+    INCOMING="$PARENT/.vaultis.app.incoming-$$"
+    OUTGOING="$PARENT/.vaultis.app.outgoing-$$"
+    rm -rf "$INCOMING" "$OUTGOING"
+    ditto "$NEW" "$INCOMING"
+    if [ -e "$APP" ]; then mv "$APP" "$OUTGOING"; fi
+    if ! mv "$INCOMING" "$APP"; then
+        [ -e "$OUTGOING" ] && mv "$OUTGOING" "$APP"
+        die "could not put the new vaultis.app in place; the previous one was restored."
+    fi
+
+    # Keep the version just replaced, so going back is instant and needs no download. It goes
+    # under the app's own data folder rather than beside the new one, so Launchpad and
+    # Spotlight do not show two vaultis apps. The app itself copies each vault aside before a
+    # new version first changes it; this is the other half of an undo.
+    PREV_DIR="$HOME/Library/Application Support/dev.vaultis.vaultis/previous"
+    KEPT_PREVIOUS=""
+    if [ -e "$OUTGOING" ]; then
+        OLD_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+            "$OUTGOING/Contents/Info.plist" 2>/dev/null || echo unknown)
+        if mkdir -p "$PREV_DIR" && rm -rf "$PREV_DIR/vaultis.app" && mv "$OUTGOING" "$PREV_DIR/vaultis.app"; then
+            printf '%s\n' "$OLD_VERSION" > "$PREV_DIR/version.txt"
+            KEPT_PREVIOUS="$PREV_DIR/vaultis.app ($OLD_VERSION)"
+        fi
+    fi
+    rm -rf "$OUTGOING"
+
+    echo
+    echo "------------------------------------------------------------------------"
+    echo " vaultis $RELEASE_TAG is installed"
+    echo "------------------------------------------------------------------------"
+    echo "  Location: $APP"
+    echo
+    echo "  Open it from Launchpad, Spotlight, or the Applications folder."
+    echo "  It opens read-only; tick \"Open for editing\" on the lock screen to"
+    echo "  make changes."
+    echo
+    if [ -n "$KEPT_PREVIOUS" ]; then
+        echo "  The version it replaced is kept, ready to run again if needed:"
+        echo "    $KEPT_PREVIOUS"
+        echo
+    fi
+    echo "  Run this file again any time to update, or pass a tag to install a"
+    echo "  specific release:  bash ${0##*/} v0.4.0"
+    echo "------------------------------------------------------------------------"
+    exit 0
+fi
+
+# ------------------------------------------------------------------ install (Linux)
+
+# Unpacked into the fresh download folder, never into the destination: the package is
+# checked there first, and then only the files it contains are written at the
+# destination, so nothing else that lives in that folder is touched.
+mkdir "$WORK/stage"
+tar -xzf "$PKG" -C "$WORK/stage" || die "the package could not be unpacked."
+NEW="$WORK/stage/vaultis"
+if [ "$(ls -A "$WORK/stage")" != vaultis ] || [ ! -d "$NEW" ] || [ -L "$NEW" ]; then
+    die "the package is not laid out as a vaultis package (one vaultis folder)."
+fi
+if [ ! -f "$NEW/vaultis-gui" ] || [ -L "$NEW/vaultis-gui" ]; then
+    die "the package does not contain the vaultis program."
+fi
+# A package has no business carrying a symbolic link: copied into place, one could
+# point anywhere on this machine.
+if [ -n "$(find "$NEW" -type l -print -quit)" ]; then
+    die "the package contains a symbolic link. Refusing to install it."
+fi
+
+# Every name the package writes is checked before any is written, so a refusal leaves the
+# folder exactly as it was.
+PREV="$DEST/previous"
+for item in "$NEW"/*; do
+    name=${item##*/}
+    target="$DEST/$name"
+    if { [ ! -e "$target" ] && [ ! -L "$target" ]; } || is_user_data_name "$name"; then continue; fi
+    if [ -d "$item" ]; then
+        if [ "$name" != sample-vault ] && [ -L "$target" ]; then
+            die "'$target' is a symbolic link. Refusing to write through it."
+        fi
+        if [ "$name" != sample-vault ] && [ ! -d "$target" ]; then
+            die "'$target' is a file where this package puts a folder. Move it and run this again."
+        fi
+    elif [ -d "$target" ] && [ ! -L "$target" ]; then
+        die "'$target' is a folder where this package puts a file. Move it and run this again."
+    fi
+done
+if is_vaultis_install "$DEST" && { [ -e "$PREV" ] || [ -L "$PREV" ]; } && ! is_previous_copy "$PREV"; then
+    # Removed only when it is recognisably an earlier update's copy (is_previous_copy).
+    die "'$PREV' holds something this installer did not put there. Move it somewhere else and run this again."
+fi
+
+if pgrep -f "$DEST/vaultis-gui" >/dev/null 2>&1; then
     echo "  (vaultis is open -- it keeps running the old version until you quit it)"
 fi
 
-# Copied in under a temporary name first, then swapped, so an interrupted install never
-# leaves a half-copied app under the real name.
-INCOMING="$PARENT/.vaultis.app.incoming-$$"
-OUTGOING="$PARENT/.vaultis.app.outgoing-$$"
-rm -rf "$INCOMING" "$OUTGOING"
-ditto "$NEW" "$INCOMING"
-if [ -e "$APP" ]; then mv "$APP" "$OUTGOING"; fi
-if ! mv "$INCOMING" "$APP"; then
-    [ -e "$OUTGOING" ] && mv "$OUTGOING" "$APP"
-    die "could not put the new vaultis.app in place; the previous one was restored."
+# Keep the version being replaced, so going back is instant and needs no download:
+# before anything is overwritten, the CURRENT copies of exactly the files this package
+# ships (the program, icons and scripts -- never a vault, never the sample vault) go to
+# previous/, replacing whatever an earlier update left there, with the old version
+# recorded beside them. The Windows rule. The app itself copies each vault aside before a
+# new version first changes it; this is the other half of an undo.
+OLD_VERSION=""
+if is_vaultis_install "$DEST"; then
+    if [ -e "$PREV" ] || [ -L "$PREV" ]; then rm -rf "$PREV"; fi
+    mkdir "$PREV"
+    OLD_VERSION=unknown
+    if [ -f "$DEST/vaultis-version.txt" ]; then
+        # Printable ASCII only, and short: this lands on the terminal and in a label.
+        OLD_VERSION=$(head -n 1 "$DEST/vaultis-version.txt" | LC_ALL=C tr -cd '\040-\176' | cut -c 1-64)
+        [ -n "$OLD_VERSION" ] || OLD_VERSION=unknown
+    fi
+    for item in "$NEW"/*; do
+        name=${item##*/}
+        if [ -f "$item" ] && [ -f "$DEST/$name" ] && [ ! -L "$DEST/$name" ]; then
+            cp -p "$DEST/$name" "$PREV/$name"
+        fi
+    done
+    printf '%s\n' "$OLD_VERSION" > "$PREV/version.txt"
+    echo "  kept the version being replaced ($OLD_VERSION) in $PREV"
 fi
 
-# Keep the version just replaced, so going back is instant and needs no download. It goes
-# under the app's own data folder rather than beside the new one, so Launchpad and
-# Spotlight do not show two vaultis apps. The app itself copies each vault aside before a
-# new version first changes it; this is the other half of an undo.
-PREV_DIR="$HOME/Library/Application Support/dev.vaultis.vaultis/previous"
-KEPT_PREVIOUS=""
-if [ -e "$OUTGOING" ]; then
-    OLD_VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
-        "$OUTGOING/Contents/Info.plist" 2>/dev/null || echo unknown)
-    if mkdir -p "$PREV_DIR" && rm -rf "$PREV_DIR/vaultis.app" && mv "$OUTGOING" "$PREV_DIR/vaultis.app"; then
-        printf '%s\n' "$OLD_VERSION" > "$PREV_DIR/version.txt"
-        KEPT_PREVIOUS="$PREV_DIR/vaultis.app ($OLD_VERSION)"
+for item in "$NEW"/*; do
+    name=${item##*/}
+    target="$DEST/$name"
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        if is_user_data_name "$name"; then
+            echo "  keeping your existing $name (vault data -- not touching it)"
+            continue
+        fi
+        if [ -d "$item" ]; then
+            if [ "$name" = sample-vault ]; then
+                # Refresh the shipped practice vault: delete, then copy, never merge. A
+                # merge would leave the old sample's extra partitions behind, encrypted
+                # under its old key (the Windows side explains it in full).
+                rm -rf "$target"
+                if [ -e "$target" ] || [ -L "$target" ]; then
+                    die "could not replace the old sample-vault in $DEST. If vaultis has it open, close it and run this again."
+                fi
+                echo "  replacing sample-vault with the one from this release"
+            elif looks_like_vault "$target"; then
+                # Any OTHER vault in the install folder is left strictly alone.
+                echo "  keeping the existing $name (it is a vault -- not touching it)"
+                continue
+            fi
+        fi
     fi
+    if [ -d "$item" ]; then
+        cp -R "$item" "$DEST/" || die "could not copy $name into $DEST."
+    else
+        # Written beside its target under a temporary name, then renamed over it: a
+        # running vaultis keeps the program it started from (the rename swaps the name,
+        # not the open file), and nothing ever sees a half-written file. -T replaces a
+        # symbolic link in the way rather than writing through it.
+        cp -p "$item" "$DEST/.$name.incoming-$$" || die "could not write $name into $DEST."
+        mv -fT "$DEST/.$name.incoming-$$" "$target" || die "could not put $name in place in $DEST."
+    fi
+done
+
+# The same script the from-source build uses, shipped in the package: it takes the icons
+# from beside the program and writes the two launchers, pointed at it.
+if [ -f "$DEST/install-shortcuts.sh" ]; then
+    bash "$DEST/install-shortcuts.sh" "$DEST/vaultis-gui" ||
+        echo "  (the launchers could not be created; vaultis is installed: $DEST/vaultis-gui)"
 fi
-rm -rf "$OUTGOING"
 
 echo
 echo "------------------------------------------------------------------------"
 echo " vaultis $RELEASE_TAG is installed"
 echo "------------------------------------------------------------------------"
-echo "  Location: $APP"
+echo "  Location: $DEST"
 echo
-echo "  Open it from Launchpad, Spotlight, or the Applications folder."
-echo "  It opens read-only; tick \"Open for editing\" on the lock screen to"
-echo "  make changes."
+echo "  Two launchers are in your applications menu (and on the Desktop, if you have one):"
+echo "    vaultis (View)  - read-only"
+echo "    vaultis (Edit)  - edit mode"
 echo
-if [ -n "$KEPT_PREVIOUS" ]; then
+if [ -n "$OLD_VERSION" ]; then
     echo "  The version it replaced is kept, ready to run again if needed:"
-    echo "    $KEPT_PREVIOUS"
+    echo "    $PREV/vaultis-gui ($OLD_VERSION)"
     echo
 fi
 echo "  Run this file again any time to update, or pass a tag to install a"

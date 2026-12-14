@@ -44,15 +44,20 @@ any time to update.
 Applications folder.
 Run it again any time to update.
 
-On Linux, see **Part 2** (or ask whoever set it up for you).
+**On Linux** (a 64-bit PC): download **`get_vaultis.sh`** from the same
+[latest release](https://github.com/moka030526-ops/vaultis/releases/latest), open a
+terminal, and run `bash ~/Downloads/get_vaultis.sh`. It installs **vaultis** for you
+alone, with no administrator password, and adds **vaultis (View)** and **vaultis (Edit)**
+to your applications menu. Run it again any time to update.
 
 ## Starting the program
 
 - **Windows:** double-click **`vaultis-gui.exe`**. A window opens, with no
   command/console window alongside it.
 - **Mac:** open **vaultis** from Launchpad, Spotlight or the Applications folder.
-- **Linux:** double-click the **`vaultis-gui`** program, or open it the way the
-  person who set it up showed you.
+- **Linux:** open **vaultis (View)** from your applications menu, or its icon on the
+  Desktop. If it was built from source instead, double-click the **`vaultis-gui`**
+  program, or open it the way the person who set it up showed you.
 
 When it opens it is in **View-only mode** (a 🔒 READ-ONLY badge shows at the
 bottom). You can look at everything but not change anything. This is a safety
@@ -330,8 +335,8 @@ your vault exactly as it was, and it opens with the same two passwords.
 - A vault saved by a **newer** version than the one you are running opens only
   read-only, so an older version can never overwrite what a newer one stored.
 - The installer keeps the version it replaced (`previous\` beside the new one on
-  Windows; `~/Library/Application Support/dev.vaultis.vaultis/previous/` on a Mac), so
-  you can go back without downloading anything.
+  Windows, `previous/` on Linux; `~/Library/Application Support/dev.vaultis.vaultis/previous/`
+  on a Mac), so you can go back without downloading anything.
 
 Safety copies are on the **same disk** as your vaults. They guard against a bad update,
 not a dead disk, theft or fire — keep using **Backup now** with a separate drive.
@@ -552,6 +557,31 @@ Differences from Windows:
   `~/Library/Application Support/dev.vaultis.vaultis/sample-vault` and opens that copy.
   It is replaced the first time a new version runs, just as the Windows install replaces it.
 
+**On Linux, the same file installs the Linux package.** It needs a 64-bit PC (x86_64)
+with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 or anything later. In a
+terminal:
+
+```text
+bash get_vaultis.sh                      latest release, prompts for the folder
+bash get_vaultis.sh v0.8.0               that exact release
+bash get_vaultis.sh v0.8.0 ~/apps        that release into ~/apps/vaultis, no prompt
+bash get_vaultis.sh "" ~/apps            the latest release, no prompt
+```
+
+Press Enter at the prompt for `~/.local/opt/vaultis`: it is yours alone, so no `sudo` is
+needed. A folder you type follows the Windows rules: vaultis goes into a `vaultis`
+subfolder of it, a folder that already holds vaultis is upgraded in place, and a vault
+folder is refused. The vault rules are the Windows ones too, `sample-vault` included. It
+checks the download against its published SHA-256, keeps the version it replaces in
+`previous/`, and then runs the package's copy of
+[`install-shortcuts.sh`](packaging/linux/install-shortcuts.sh), which puts
+**vaultis (View)** and **vaultis (Edit)** in the applications menu, and on the Desktop if
+there is one. The package carries the script itself as `get_vaultis.sh`, so
+`bash ~/.local/opt/vaultis/get_vaultis.sh` updates an installed copy. Releases before
+v0.8.0 have no Linux package. On an ARM machine, on a musl system such as Alpine, or with
+an older glibc, it stops before downloading anything and says to build from source
+(below).
+
 The install includes a **sample vault** — a complete, filled-in practice vault of
 invented data, in a `sample-vault` folder beside the binaries. The lock screen's
 "Sample vault" button opens it in one click, from either shortcut. Never put anything
@@ -578,6 +608,10 @@ new records file, leftover document partitions from the old one — would not op
 > blocked by Gatekeeper until it is allowed under **System Settings → Privacy &
 > Security**. To build the bundle locally on a Mac, see
 > [`packaging/macos/make-app.sh`](packaging/macos/make-app.sh).
+>
+> The Linux package is built by the same workflow inside an `ubuntu:22.04` container,
+> which is what sets its glibc 2.35 floor. It is not signed either: `get_vaultis.sh`
+> checks its SHA-256, which proves the download arrived intact but not who produced it.
 
 ## Building from source
 

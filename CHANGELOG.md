@@ -23,6 +23,15 @@ The full, per-finding security write-up for the hardening work below lives in
   backs up to the Backup destination first unless you untick that, and refuses while a
   form has unsaved edits. If compacting fails, the app returns to the unlock screen
   instead of carrying on with a session that might not match the disk.
+- **A Linux package.** Each release now carries `vaultis-<version>-linux-x86_64.tar.gz`
+  and its `.sha256`. It is built in an Ubuntu 22.04 container, so it runs on any 64-bit
+  PC Linux with glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later.
+  `get_vaultis.sh` installs it per user, by default in `~/.local/opt/vaultis`, with no
+  `sudo`, and adds vaultis (View) and vaultis (Edit) to the applications menu. It
+  follows the Windows installer's rules: it checks the SHA-256, keeps the version it
+  replaces in `previous/`, never writes into a vault, and replaces only its own
+  `sample-vault`. On ARM, on musl, or with an older glibc it stops before downloading
+  anything and says to build from source.
 
 ### Changed
 

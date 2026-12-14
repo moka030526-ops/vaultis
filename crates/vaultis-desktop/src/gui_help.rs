@@ -379,10 +379,11 @@ pub(crate) const TOPICS: &[Topic] = &[
                  the copy again before anything else happens.",
             ),
             Block::P(
-                "Going back: the installer keeps the version it replaced (in a folder called \
-                 previous beside the new one on Windows), so you can run the old version straight \
-                 away. A vault saved by a NEWER version than the one you are running opens only \
-                 read-only, so an older version can never overwrite what a newer one stored.",
+                "Going back: the installer keeps the version it replaced, in a folder called \
+                 previous (beside the new one on Windows and Linux, in Application Support on a \
+                 Mac), so you can run the old version straight away. A vault saved by a NEWER \
+                 version than the one you are running opens only read-only, so an older version \
+                 can never overwrite what a newer one stored.",
             ),
             Block::Warn(
                 "Safety copies sit on the SAME disk as your vaults. They protect you from a bad \
@@ -1611,10 +1612,10 @@ pub(crate) const TOPICS: &[Topic] = &[
                  Nothing in it is real, and nothing you do to it can touch a vault of your own.",
             ),
             Block::P(
-                "If you INSTALLED vaultis on Windows, it is already on your computer — it arrived \
-                 in the same download as the program, and sits in a sample-vault folder beside it. \
-                 You do not have to go looking for it: the lock screen opens it in one click, as \
-                 described just below.",
+                "If you INSTALLED vaultis, it is already on your computer — it arrived in the \
+                 same download as the program: in a sample-vault folder beside it on Windows and \
+                 Linux, inside the app on a Mac. You do not have to go looking for it: the lock \
+                 screen opens it in one click, as described just below.",
             ),
             Block::Sub("If you build from source"),
             Block::P(
@@ -1658,10 +1659,10 @@ pub(crate) const TOPICS: &[Topic] = &[
                  when there really is a sample vault to open, so if it is absent, there is none.",
             ),
             Block::Note(
-                "Re-running get_vaultis.bat to update vaultis replaces the whole installed folder, \
-                 and the practice vault inside it goes with it — you get a brand-new one. That is \
-                 no loss, because the practice vault is not somewhere to keep anything: see the \
-                 warning at the end of this topic.",
+                "Re-running the installer (get_vaultis.bat, or get_vaultis.sh on Linux and a Mac) \
+                 to update vaultis gives you a brand-new practice vault: the old one, and anything \
+                 done in it, is replaced. That is no loss, because the practice vault is not \
+                 somewhere to keep anything: see the warning at the end of this topic.",
             ),
             Block::Note(
                 "The button only ever OPENS: \

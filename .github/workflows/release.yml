@@ -1,7 +1,7 @@
 name: release
 
-# Builds the Windows and macOS packages and publishes them as one GitHub Release, so end
-# users can install vaultis by downloading it rather than by compiling it.
+# Builds the Windows, macOS and Linux packages and publishes them as one GitHub Release,
+# so end users can install vaultis by downloading it rather than by compiling it.
 #
 # This exists because compiling on the user's machine turned out not to be possible
 # without a separate multi-gigabyte toolchain install. Every toolchain rustup can
@@ -227,42 +227,133 @@ jobs:
             ${{ env.ZIP }}.sha256
           if-no-files-found: error
 
+  # Built inside Ubuntu 22.04 rather than on the runner's own, newer image: a Linux program
+  # starts only where the C library is at least as new as the one it was linked against,
+  # so the image it is built in sets the oldest system it runs on. 22.04's glibc 2.35
+  # covers Ubuntu 22.04 and later, Debian 12 and later, Fedora 36 and later, and the rolling
+  # distributions. get_vaultis.bat checks for the same glibc (MIN_GLIBC) before it
+  # downloads anything; keep the two in step.
+  linux:
+    name: linux x86_64
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    steps:
+      # The container starts bare: curl and certificates for rustup, git so checkout makes a
+      # real clone (the archive takes its timestamp from the commit), a C toolchain to link
+      # with, and the X11 and keyboard headers CI's Linux jobs install.
+      - name: Install the build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the release binary
+        run: cargo build --release -p vaultis --bins
+
+      # The same practice vault the Windows package ships; see that job's comment.
+      - name: Seed the sample vault
+        run: cargo run --release -p vaultis --example seed_sample_vault -- stage/vaultis/sample-vault sample1 sample2
+
+      # One folder, in the layout get_vaultis.bat installs: the program, its icons and the
+      # script that makes the launchers side by side, the sample vault as the one subfolder
+      # (where launch::sample_vault_dir looks), and the installer itself, so an installed
+      # copy can update itself with `bash get_vaultis.sh`.
+      - name: Stage the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage=stage/vaultis
+          mkdir -p "$stage"
+          install -m 755 target/release/vaultis-gui packaging/linux/install-shortcuts.sh "$stage/"
+          install -m 644 packaging/icons/vaultis-locked.png packaging/icons/vaultis-unlocked.png "$stage/"
+          install -m 644 get_vaultis.bat "$stage/get_vaultis.sh"
+          # The version this package installs, in the form `vaultis-gui --version` prints;
+          # get_vaultis.bat reads it to label the copy it keeps in previous/.
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/vaultis-desktop/Cargo.toml | head -n 1)
+          [ -n "$version" ] || { echo "could not read the crate version"; exit 1; }
+          printf 'vaultis %s\n' "$version" > "$stage/vaultis-version.txt"
+          # The lock the seeder leaves behind is session state, not vault content.
+          rm -f "$stage/sample-vault/vaultis.lock"
+          for required in vaultis-gui vaultis-version.txt vaultis-locked.png vaultis-unlocked.png \
+                          install-shortcuts.sh get_vaultis.sh sample-vault/vault.pmv; do
+            [ -e "$stage/$required" ] || { echo "the staged package is missing $required"; exit 1; }
+          done
+          # It has to start here, on the oldest system it is meant for, and say it is the
+          # version the package says it is.
+          got=$("$stage/vaultis-gui" --version)
+          [ "$got" = "vaultis $version" ] ||
+            { echo "vaultis-gui --version printed '$got', expected 'vaultis $version'"; exit 1; }
+          find stage -printf '%M %10s %p\n' | sort -k3
+
+      - name: Pack it, with a checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            version=${GITHUB_REF#refs/tags/}
+          else
+            version=dev-${GITHUB_SHA:0:8}
+          fi
+          tarball="vaultis-$version-linux-x86_64.tar.gz"
+          # A fixed file order, owner, time and write permission, and no timestamp in the
+          # gzip header, so the same files always pack to the same bytes whatever the
+          # builder's umask. The time is the commit's.
+          mtime=$(git -c safe.directory="$GITHUB_WORKSPACE" log -1 --format=%ct)
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mode=go-w --mtime="@$mtime" \
+            -C stage -cf - vaultis | gzip -9n > "$tarball"
+          # Published beside the package so get_vaultis.bat can verify what it downloaded.
+          sha256sum "$tarball" | tee "$tarball.sha256"
+          echo "TARBALL=$tarball" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: vaultis-linux-x86_64
+          path: |
+            ${{ env.TARBALL }}
+            ${{ env.TARBALL }}.sha256
+          if-no-files-found: error
+
   # A dry run (workflow_dispatch) never reaches `publish`, so without this the hand-off it
-  # depends on -- both platforms' artifacts downloaded and merged into one folder -- would
+  # depends on -- every platform's artifacts downloaded and merged into one folder -- would
   # first be exercised by a REAL release. This job does exactly that download and checks
   # every file `publish` would attach is there, then stops: it publishes nothing.
   verify-dry-run:
     name: check the release hand-off (dry run only)
     if: github.event_name == 'workflow_dispatch'
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v7
         with:
           path: dist
           merge-multiple: true
-      - name: Both packages and their checksums arrived
+      - name: Every package and its checksum arrived
         run: |
           ls -la dist
-          for pattern in 'vaultis-*-windows-x86_64.zip' 'vaultis-*-macos-universal.zip'; do
-            zip=$(ls dist/$pattern 2>/dev/null | head -1)
-            [ -n "$zip" ] || { echo "missing: $pattern"; exit 1; }
-            [ -f "$zip.sha256" ] || { echo "missing: $zip.sha256"; exit 1; }
+          for pattern in 'vaultis-*-windows-x86_64.zip' 'vaultis-*-macos-universal.zip' \
+                         'vaultis-*-linux-x86_64.tar.gz'; do
+            pkg=$(ls dist/$pattern 2>/dev/null | head -1)
+            [ -n "$pkg" ] || { echo "missing: $pattern"; exit 1; }
+            [ -f "$pkg.sha256" ] || { echo "missing: $pkg.sha256"; exit 1; }
             # Compared by hand rather than `sha256sum -c`: the Windows job writes the file
             # with CRLF, which -c would read as part of the file name.
-            want=$(tr -d '\r' < "$zip.sha256" | awk '{print $1}')
-            have=$(sha256sum "$zip" | awk '{print $1}')
-            [ "$want" = "$have" ] || { echo "checksum mismatch: $zip"; exit 1; }
-            echo "ok: $(basename "$zip") $have"
+            want=$(tr -d '\r' < "$pkg.sha256" | awk '{print $1}')
+            have=$(sha256sum "$pkg" | awk '{print $1}')
+            [ "$want" = "$have" ] || { echo "checksum mismatch: $pkg"; exit 1; }
+            echo "ok: $(basename "$pkg") $have"
           done
 
-  # One release, created once both packages exist: a release that appeared with only
-  # the Windows zip would send `get_vaultis.bat` on a Mac to /releases/latest and find
-  # nothing to install.
+  # One release, created once every package exists: a release that appeared with only
+  # the Windows zip would send `get_vaultis.bat` on a Mac or a Linux machine to
+  # /releases/latest and find nothing to install.
   publish:
     name: publish the release
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows, macos]
+    needs: [windows, macos, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
@@ -270,11 +361,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # get_vaultis.bat is attached on its own as well, so both platforms have one
+      # get_vaultis.bat is attached on its own as well, so every platform has one
       # stable URL to fetch it from:
       #   https://github.com/<repo>/releases/latest/download/get_vaultis.bat
       # and again, byte for byte, as get_vaultis.sh: the same installer under a name a
-      # Mac user does not mistake for the Windows download (bash ignores the extension).
+      # Mac or Linux user does not mistake for the Windows download (bash ignores the
+      # extension).
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -55,6 +55,11 @@ want to tweak the artwork.
 
 ## Linux
 
+**Installed from a release, this is already done.** The Linux package carries this
+script beside the program and its two icons, and `get_vaultis.sh` runs it from there as
+its last step, so the launchers point at the installed program. What follows is for a
+build of your own.
+
 One command installs both shortcuts for the current user (onto the Desktop and into
 the application menu):
 

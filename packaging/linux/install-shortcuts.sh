@@ -10,6 +10,9 @@
 # and finally `vaultis-gui` on your PATH. Icons are copied to
 # ~/.local/share/icons/vaultis/, and the .desktop launchers are installed to the
 # applications menu and copied onto the Desktop (marked trusted where supported).
+#
+# The release's Linux package ships this script beside the program and its icons, and
+# get_vaultis.bat runs it from there after installing.
 
 set -euo pipefail
 
@@ -33,8 +36,13 @@ fi
 bin="$(readlink -f "$bin")"
 echo "binary: $bin"
 
-# --- ensure the icons exist (regenerate if Pillow is around) -----------------
-if [[ ! -f "$icons_src/vaultis-locked.png" || ! -f "$icons_src/vaultis-unlocked.png" ]]; then
+# --- find the icons ------------------------------------------------------------
+# An installed package keeps them beside the program; a source checkout has them in
+# packaging/icons, and regenerates them there if they are missing and Pillow is around.
+bin_dir="$(dirname "$bin")"
+if [[ -f "$bin_dir/vaultis-locked.png" && -f "$bin_dir/vaultis-unlocked.png" ]]; then
+  icons_src="$bin_dir"
+elif [[ ! -f "$icons_src/vaultis-locked.png" || ! -f "$icons_src/vaultis-unlocked.png" ]]; then
   echo "icons missing; generating with make_icons.py ..."
   python3 "$icons_src/make_icons.py"
 fi
