@@ -12,6 +12,16 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-14
+
+A feature release, and the first with a Linux package. The vault format (v4), the crypto
+and the key-derivation paths are unchanged from 0.7.0. 0.8.0 opens a 0.7.0 vault and takes
+the usual safety copy before its first change. 0.7.0 reads a vault saved by 0.8.0,
+compacted or not; like every release since 0.6.0, it will not write to a vault saved by a
+newer one, so editing such a vault needs 0.8.0 or later, and the way back to 0.7.0 is the
+safety copy. The one break is the command-line program, which is gone: *Removed* says
+where each of its commands went.
+
 ### Added
 
 - **Compact the vault from the app.** Config → *Compact the vault*, in edit mode,
