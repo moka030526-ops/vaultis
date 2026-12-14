@@ -3495,6 +3495,26 @@ fn the_compaction_section_is_offered_only_in_edit_mode_and_confirms_first() {
     }
 }
 
+#[test]
+fn sizes_are_shown_in_the_largest_unit_that_keeps_them_readable() {
+    let cases: [(u64, &str); 9] = [
+        (0, "0 bytes"),
+        (1023, "1023 bytes"),
+        (1024, "1.0 KiB"),
+        (1536, "1.5 KiB"),
+        (1024 * 1024, "1.0 MiB"),
+        (5 * 1024 * 1024 + 512 * 1024, "5.5 MiB"),
+        (1 << 30, "1.0 GiB"),
+        // GiB is the largest unit, so a terabyte stays in it rather than running off the table.
+        (1 << 40, "1024.0 GiB"),
+        (u64::MAX, "17179869184.0 GiB"),
+    ];
+    for (bytes, want) in cases {
+        assert_eq!(config::size_text(bytes), want, "{bytes} bytes");
+    }
+}
+
+
 #[cfg(feature = "fault-injection")]
 #[test]
 fn a_failed_compaction_returns_to_the_unlock_screen_and_keeps_the_vault() {

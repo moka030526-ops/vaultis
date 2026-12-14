@@ -788,7 +788,7 @@ fn compact_summary(r: &vault::CompactReport, opts: &vault::CompactOptions, dry: 
 }
 
 /// A byte count as people read it: 0 bytes, 900 bytes, 12.3 KiB, 4.0 MiB, 1.2 GiB.
-fn size_text(bytes: u64) -> String {
+pub(super) fn size_text(bytes: u64) -> String {
     const UNITS: [&str; 3] = ["KiB", "MiB", "GiB"];
     if bytes < 1024 {
         return format!("{bytes} bytes");
