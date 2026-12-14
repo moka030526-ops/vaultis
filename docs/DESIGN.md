@@ -1144,12 +1144,16 @@ The build is reproducible from source: the same commit and toolchain, built from
 `CARGO_HOME` at the same path, give a byte-identical Linux program, and two runs of the
 release workflow have built byte-identical Linux programs (deep audit of 2026-12-14). The
 path matters because the program records where each dependency's source was, under
-`CARGO_HOME` (765 such strings in 0.8.0). Two platforms add bytes of their own. Microsoft's
-linker writes the link time and a random identifier for the debug-symbols file into every
-Windows program (20 bytes; linking with `/Brepro` would derive them from the content
-instead). The Mac program's embedded signature seals the bundle's resources, so it changes
-with the practice vault each package is built with. Apart from those bytes, two runs' Windows
-and Mac programs are identical. The project does not ship a signed
+`CARGO_HOME` (765 such strings in 0.8.0). From 0.8.1, releases link the Windows program
+with `/Brepro`, so the link time stamps and the debug-symbols identifier that Microsoft's
+linker writes are derived from the program's content, and two runs of the release workflow
+have built byte-identical Windows programs too (audit of 2026-12-14, round 2). 0.8.0's own
+Windows program, linked without it, differs between builds in those 20 bytes. The Mac
+program's embedded signature seals the bundle's resources, so it changes with the practice
+vault each package is built with; apart from the signature, two runs' Mac programs are
+identical. `scripts/check-windows-exe.ps1` fails CI and the release unless the Windows
+program has Control Flow Guard, ASLR, DEP, the `/Brepro` marker and its icon. The project
+does not ship a signed
 binary. Recipients should verify the app before they run it: publish a SHA-256 checksum
 alongside it (`sha256sum target/release/vaultis-gui` on Linux, `Get-FileHash` on
 Windows) and, ideally, **code-sign** the Windows `vaultis-gui.exe` (a GUI-subsystem

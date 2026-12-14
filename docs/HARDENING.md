@@ -581,6 +581,13 @@ against an already-shipped version is caught between releases.
   format guarantees but adds a clipboard surface (now mitigated, F-2) and a JNA/FFI
   boundary. The FFI build disables `mlock`/`single-writer-lock` by design (mobile
   sandboxes provide the process isolation those features target on desktop).
+* **Windows binary hardening.** From 0.8.1, the Windows program is built with Control
+  Flow Guard as well as ASLR (high entropy) and DEP, and linked with `/Brepro`.
+  `scripts/check-windows-exe.ps1` reads all of them from the built program and fails CI
+  and the release without them (audit of 2026-12-14, L-1 and L-2, and round 2). Bound:
+  Rust's prebuilt standard library is not compiled with CFG checks, so indirect calls
+  inside it are unchecked; covering it would need `-Zbuild-std`, a nightly feature, for
+  every release.
 * **Recommended next steps:** run the fuzz targets for a longer wall-clock budget in CI;
   add `cargo-deny` for license/ban policy on top of `cargo-audit`; consider a periodic
   scheduled `cargo-audit` so advisory regressions are caught between releases.
