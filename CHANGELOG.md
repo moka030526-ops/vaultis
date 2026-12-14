@@ -12,6 +12,13 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Added
+
+- **The vaultis icon on the Windows program.** `vaultis-gui.exe` now carries the icon
+  itself, so Explorer shows it for the file, not only for the shortcuts. The desktop
+  crate's build script packs `packaging/icons/vaultis-locked.ico` into it, with no new
+  dependency, and `check-windows-exe.ps1` fails CI and the release without it.
+
 ### Changed
 
 - **The Windows program is reproducible.** It is linked with `/Brepro`, so the time

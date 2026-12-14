@@ -1,7 +1,8 @@
 <#
 Fails unless a Windows program is built the way the release promises: the GUI subsystem,
-ASLR with high entropy, DEP, Control Flow Guard with its function table, and a
-reproducible link (/Brepro). CI and the release workflow run it on the program they build.
+ASLR with high entropy, DEP, Control Flow Guard with its function table, a reproducible
+link (/Brepro), and the vaultis icon. CI and the release workflow run it on the program
+they build.
 
     pwsh scripts/check-windows-exe.ps1 target/release/vaultis-gui.exe
 #>
@@ -73,8 +74,21 @@ if ($Debug) {
 }
 if ($Types -notcontains 16) { $Failures.Add('not linked with /Brepro: no REPRO debug entry') }
 
+# Entry 2 is the resource directory. Explorer shows the file's first icon group (type 14,
+# RT_GROUP_ICON); crates/vaultis-desktop/build.rs puts one there.
+$Resources = U32 ($Directories + 8 * 2)
+$IconGroups = 0
+if ($Resources) {
+    $At = FileOffset $Resources
+    $Named = U16 ($At + 12)
+    for ($i = 0; $i -lt (U16 ($At + 14)); $i++) {
+        if ((U32 ($At + 16 + 8 * ($Named + $i))) -eq 14) { $IconGroups++ }
+    }
+}
+if (-not $IconGroups) { $Failures.Add('no icon resource: Explorer would show a generic program icon') }
+
 if ($Failures.Count) {
     foreach ($F in $Failures) { Write-Output "FAIL  ${Path}: $F" }
     exit 1
 }
-Write-Output "ok    ${Path}: GUI subsystem; ASLR (high entropy), DEP; Control Flow Guard, $Functions functions in its table; linked with /Brepro"
+Write-Output "ok    ${Path}: GUI subsystem; ASLR (high entropy), DEP; Control Flow Guard, $Functions functions in its table; linked with /Brepro; has its icon"
