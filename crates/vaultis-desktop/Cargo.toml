@@ -1,6 +1,6 @@
 [package]
 name = "vaultis"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 publish = false # private application crate — never published to a registry
 # The desktop app, `vaultis-gui` (src/bin/vaultis-gui.rs): a Windows GUI-subsystem

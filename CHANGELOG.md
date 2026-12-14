@@ -12,6 +12,16 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+## [0.8.1] — 2026-12-14
+
+A maintenance release: the two Windows build fixes the 0.8.0 audit asked for, Control Flow
+Guard and reproducible builds, and the vaultis icon on the Windows program and on running
+windows on Linux. The vault format (v4), the crypto and the key-derivation paths are
+unchanged from 0.8.0. 0.8.1 opens a 0.8.0 vault and takes the usual safety copy before its
+first change. 0.8.0 reads a vault saved by 0.8.1; like every release since 0.6.0, it will
+not write to a vault saved by a newer one, so editing such a vault needs 0.8.1 or later,
+and the way back to 0.8.0 is the safety copy.
+
 ### Added
 
 - **The vaultis icon on the Windows program.** `vaultis-gui.exe` now carries the icon
