@@ -4,7 +4,7 @@
 package. These scripts test that path end to end on a Linux machine, without GitHub and
 without touching your own home folder.
 
-* **`run.sh PACKAGE [WORK_DIR]`**: 11 scenarios, 72 checks. A `curl` stand-in serves a
+* **`run.sh PACKAGE [WORK_DIR]`**: 11 scenarios, 73 checks. A `curl` stand-in serves a
   fake GitHub. The package you give is the latest release (`v0.8.0`). Beside it are an
   older release whose program keeps running through the upgrade, and releases broken one
   way each: no checksum, a wrong checksum, a symbolic link inside, the wrong layout, no

@@ -147,6 +147,10 @@ check "Edit launcher adds --write" grep -qxF "Exec=\"$D/vaultis-gui\" --write" "
 check "icons taken from beside the program" cmp -s "$H/.local/share/icons/vaultis/vaultis-locked.png" "$D/vaultis-locked.png"
 check "asked the API for the latest release" grep -qx "https://api.github.com/repos/$REPO_PATH/releases/latest" "$FAKEROOT/curl.log"
 check "summary printed" has "$H" "vaultis v0.8.0 is installed"
+# Linux packages start at v0.8.0: an older example in the summary cannot be followed.
+hint=$(sed -n 's/.*specific release:  bash [^ ]* \(v[0-9][0-9.]*\).*/\1/p' "$H.log")
+oldest=$(printf '%s\n' v0.8.0 "${hint:-v0}" | sort -V | head -n 1)
+check "the summary's example release has a Linux package (v0.8.0 or later)" [ "$oldest" = v0.8.0 ]
 
 echo "== S2: upgrade from v0.7.9 with the old program running, a vault and user files in the folder"
 H=$T/h2; D=$H/apps/vaultis

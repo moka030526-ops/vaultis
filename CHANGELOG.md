@@ -20,6 +20,12 @@ The full, per-finding security write-up for the hardening work below lives in
   are byte-identical, as the Linux program already was (`docs/AUDIT_2026-12-14.md`,
   L-2).
 
+### Fixed
+
+- **The Linux installer's example release.** After installing, `get_vaultis.sh`
+  suggested `bash get_vaultis.sh v0.4.0` to install a specific release, but no release
+  before 0.8.0 has a Linux package. Its examples now use v0.8.0.
+
 ### Security
 
 - **Control Flow Guard on Windows.** The Windows program is built with Control Flow

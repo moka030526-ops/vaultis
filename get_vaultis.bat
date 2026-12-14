@@ -138,8 +138,8 @@ REM parentheses out of the echo text: they would end the block early.
 # ~/.local/opt/vaultis on Linux.
 #
 #   bash get_vaultis.bat                     latest release, asks where
-#   bash get_vaultis.bat v0.4.0              that exact release
-#   bash get_vaultis.bat v0.4.0 ~/Apps       that release into ~/Apps, no prompt
+#   bash get_vaultis.bat v0.8.0              that exact release
+#   bash get_vaultis.bat v0.8.0 ~/Apps       that release into ~/Apps, no prompt
 #   bash get_vaultis.bat "" ~/Apps           latest release into ~/Apps
 # ==========================================================================
 set -euo pipefail
@@ -330,7 +330,7 @@ fi
 if [ -n "$TAG" ]; then
     # Validated against the shape release tags have before it goes into a URL.
     if ! [[ "$TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-        die "'$TAG' is not a vaultis release tag. Expected something like v0.4.0, or no argument for the latest."
+        die "'$TAG' is not a vaultis release tag. Expected something like v0.8.0, or no argument for the latest."
     fi
     [[ "$TAG" == v* ]] || TAG="v$TAG"
     echo "Looking up vaultis release $TAG..."
@@ -439,7 +439,7 @@ if [ "$OS" = Darwin ]; then
         echo
     fi
     echo "  Run this file again any time to update, or pass a tag to install a"
-    echo "  specific release:  bash ${0##*/} v0.4.0"
+    echo "  specific release:  bash ${0##*/} v0.8.0"
     echo "------------------------------------------------------------------------"
     exit 0
 fi
@@ -577,7 +577,7 @@ if [ -n "$OLD_VERSION" ]; then
     echo
 fi
 echo "  Run this file again any time to update, or pass a tag to install a"
-echo "  specific release:  bash ${0##*/} v0.4.0"
+echo "  specific release:  bash ${0##*/} v0.8.0"
 echo "------------------------------------------------------------------------"
 exit 0
 
