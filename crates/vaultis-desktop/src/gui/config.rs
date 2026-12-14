@@ -552,9 +552,7 @@ impl GuiApp {
             if dest.is_empty() {
                 self.refuse("Enter a backup destination directory.");
             } else if let Some(ov) = self.vault.as_ref() {
-                // Use the OPEN handle's backup (reuses this session's write lock).
-                // Calling the free `vault::backup` here would self-deadlock: it tries
-                // to re-acquire the per-fd flock this session already holds → Locked.
+                // The open handle's backup reuses this session's write lock.
                 match ov.backup(Path::new(&dest)) {
                     Ok(p) => self.status = format!("Backed up to {}", p.display()),
                     Err(e) => self.fail(format!("Backup failed: {e}")),
