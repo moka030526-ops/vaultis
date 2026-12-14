@@ -82,8 +82,9 @@ and 3.
 | `5b084d2`, release, `target/` | `d001bf35262efa676214a40449e11d2ecba59272348c8adee881181ea7605df6` |
 | `5b084d2`, release, fresh target directory, same path | `d001bf35262efa676214a40449e11d2ecba59272348c8adee881181ea7605df6` |
 | `git archive` of `5b084d2`, at a different path, its own target directory | `d001bf35262efa676214a40449e11d2ecba59272348c8adee881181ea7605df6` |
-| CI, dry run 49228214042, Linux package | `471ccb4abff573e6…` |
-| CI, dry run 49228224107, Linux package | `471ccb4abff573e6…` |
+| CI, dry run 49228214042, Linux package | `471ccb4abff573e6fdcb402006e0f54b46089006f01f74006ca36e0c34fbb04b` |
+| CI, dry run 49228224107, Linux package | `471ccb4abff573e6fdcb402006e0f54b46089006f01f74006ca36e0c34fbb04b` |
+| CI, the v0.8.0 tag build 49230543344, of `4d487cb`, Linux package | `471ccb4abff573e6fdcb402006e0f54b46089006f01f74006ca36e0c34fbb04b` |
 
 The local and CI hashes differ, and should. The local build links against this machine's
 glibc, and the binary records the dependency registry's absolute path. That is 765 strings
