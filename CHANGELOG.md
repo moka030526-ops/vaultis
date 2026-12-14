@@ -69,6 +69,10 @@ The full, per-finding security write-up for the hardening work below lives in
   app no longer contains `Contents/MacOS/vaultis`.
 - **The fully static Linux build** (musl, `--no-default-features`). It was command-line
   only.
+- **The Android build's JetBrains Compose dev repository** (`maven.pkg.jetbrains.space`).
+  Its host no longer exists, so Gradle asking it for anything could only fail the build.
+  Nothing the app uses came from it: every dependency comes from Google's Maven
+  repository, Maven Central or the Gradle Plugin Portal.
 
 ### Fixed
 
