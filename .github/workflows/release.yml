@@ -40,11 +40,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
-      # The first job in this repo that actually LINKS a Windows binary. ci.yml's
-      # windows job only `cargo check`s from an ubuntu runner, which is why four
-      # consecutive link-time failures reached users instead of CI.
       - name: Build the release binaries
         run: cargo build --release -p vaultis --bins
+
+      # The exe that ships, checked the way ci.yml checks every push's.
+      - name: Check the exe's protections
+        shell: pwsh
+        run: ./scripts/check-windows-exe.ps1 target/release/vaultis-gui.exe
 
       # The practice vault an installed copy offers behind the lock screen's "Sample
       # vault" button. It is built HERE for the same reason the binaries are: the only

@@ -7,6 +7,10 @@
 # target (x86_64-pc-windows-gnu) is intentionally left dynamic: static-CRT on the
 # GNU toolchain needs the full mingw-w64 binutils (e.g. dlltool); for a portable
 # GNU build, add `-C target-feature=+crt-static` once those tools are installed.
+#
+# Control Flow Guard: Windows stops the program if a corrupted function pointer would
+# send a call anywhere but a valid call target. scripts/check-windows-exe.ps1 fails CI
+# and the release when a build lacks it.
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard"]

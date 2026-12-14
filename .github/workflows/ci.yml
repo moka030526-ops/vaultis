@@ -141,6 +141,11 @@ jobs:
       # needs a feature the release never enables), so the Windows `windows_subsystem`
       # build can't regress.
       - run: cargo build --release -p vaultis --bins
+      # ASLR, DEP and Control Flow Guard, read from the exe itself: a flag dropped from
+      # .cargo/config.toml would otherwise go unnoticed until someone looked.
+      - name: Check the exe's protections
+        shell: pwsh
+        run: ./scripts/check-windows-exe.ps1 target/release/vaultis-gui.exe
       # The binary the release ships must exist and RUN, not merely compile: a missing
       # runtime DLL is invisible to the linker. `--help` prints and exits 0 before any
       # window or vault is touched. bash, not the default pwsh: PowerShell does not wait

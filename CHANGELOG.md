@@ -12,6 +12,14 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Security
+
+- **Control Flow Guard on Windows.** The Windows program is built with Control Flow
+  Guard: if a corrupted function pointer would send a call anywhere but a valid call
+  target, Windows stops the program instead. It already had ASLR and DEP. CI and the
+  release now read all three from the built program and fail without them
+  (`docs/AUDIT_2026-12-14.md`, L-1).
+
 ## [0.8.0] — 2026-12-14
 
 A feature release, and the first with a Linux package. The vault format (v4), the crypto
