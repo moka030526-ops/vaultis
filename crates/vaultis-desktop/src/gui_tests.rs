@@ -2670,6 +2670,29 @@ fn merge_preview_wrong_password_gives_generic_error() {
     cleanup(&c_path);
 }
 
+/// Updating a vault from itself is refused before the source is opened, even with the right
+/// passwords and with the folder spelled another way. The command line's copy of this
+/// guard had the only test, and it went with the command line.
+#[test]
+fn merge_preview_refuses_the_open_vault_itself() {
+    let (mut app, path) = app_unlocked("merge-gui-self");
+    let dir = path.parent().unwrap();
+    // `Path` equality already ignores `.` components, but not `..`: only the canonical
+    // comparison sees that this is the same folder.
+    let roundabout = dir.join("..").join(dir.file_name().unwrap());
+    for spelling in [dir.to_path_buf(), roundabout] {
+        app.merge_src_dir = spelling.display().to_string();
+        app.merge_pw1 = "a".into();
+        app.merge_pw2 = "b".into();
+        app.merge_preview();
+        assert!(app.merge_plan.is_none(), "{}", spelling.display());
+        let err = app.merge_error.as_deref().unwrap_or("");
+        assert!(err.contains("same vault"), "{}: {err:?}", spelling.display());
+        assert!(app.merge_pw1.is_empty() && app.merge_pw2.is_empty(), "the passwords are wiped");
+    }
+    cleanup(&path);
+}
+
 /// Clicking 💾 Save must clear the footer's unsaved-changes warning: `records::upsert`
 /// stamps `updated_at` and appends the field diffs to the record's history, so the STORED
 /// record is never identical to the edit buffer that produced it — and `has_unsaved_edits`
