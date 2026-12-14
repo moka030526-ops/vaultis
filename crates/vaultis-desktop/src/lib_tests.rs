@@ -523,3 +523,29 @@ fn kdf_request_not_a_number_is_reported_and_ignored() {
     let note = note.unwrap();
     assert!(note.contains(r#"VAULTIS_KDF_TCOST="x" is not a number"#) && note.contains("non-default"), "{note}");
 }
+
+/// Set in the child run by the next test, to tell it it is the child.
+const KDF_CHILD_ENV: &str = "VAULTIS_TEST_KDF_CHILD";
+
+#[test]
+fn kdf_request_reads_its_two_variables_from_the_environment() {
+    // The process cannot set its own environment here: `set_var` is `unsafe` in edition
+    // 2024, and the crate forbids `unsafe`. So the test runs this test binary again with
+    // the variables set, and the child checks what `from_env` read.
+    if std::env::var_os(KDF_CHILD_ENV).is_some() {
+        assert_eq!(KdfRequest::from_env(), KdfRequest { mib: Some("96".into()), t_cost: Some("5".into()) });
+        return;
+    }
+    let name = "tests::kdf_request_reads_its_two_variables_from_the_environment";
+    let out = std::process::Command::new(std::env::current_exe().expect("test binary path"))
+        .args(["--exact", name, "--nocapture", "--test-threads=1"])
+        .env(KDF_CHILD_ENV, "1")
+        .env("VAULTIS_KDF_MCOST_MIB", "96")
+        .env("VAULTIS_KDF_TCOST", "5")
+        .output()
+        .expect("run the child");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "the child's check failed:\n{stdout}\n{}", String::from_utf8_lossy(&out.stderr));
+    // A name that matched nothing would also exit 0, having checked nothing.
+    assert!(stdout.contains("1 passed"), "the child ran no test:\n{stdout}");
+}
