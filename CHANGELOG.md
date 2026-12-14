@@ -12,6 +12,14 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Changed
+
+- **The Windows program is reproducible.** It is linked with `/Brepro`, so the time
+  stamps and the debug-symbols identifier the linker writes are derived from the
+  program's content instead of the clock and a random number. Two builds of one commit
+  are byte-identical, as the Linux program already was (`docs/AUDIT_2026-12-14.md`,
+  L-2).
+
 ### Security
 
 - **Control Flow Guard on Windows.** The Windows program is built with Control Flow

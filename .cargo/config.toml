@@ -11,6 +11,9 @@
 # Control Flow Guard: Windows stops the program if a corrupted function pointer would
 # send a call anywhere but a valid call target. scripts/check-windows-exe.ps1 fails CI
 # and the release when a build lacks it.
+#
+# /Brepro: the linker derives the time stamps and the debug-symbols identifier it writes
+# from the program's content, so two builds of one commit give the same exe.
 
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "control-flow-guard", "-C", "link-arg=/Brepro"]

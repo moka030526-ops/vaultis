@@ -1,7 +1,7 @@
 <#
-Fails unless a Windows program has the protections the release promises: the GUI
-subsystem, ASLR with high entropy, DEP, and Control Flow Guard with its function table.
-CI and the release workflow run it on the program they build.
+Fails unless a Windows program is built the way the release promises: the GUI subsystem,
+ASLR with high entropy, DEP, Control Flow Guard with its function table, and a
+reproducible link (/Brepro). CI and the release workflow run it on the program they build.
 
     pwsh scripts/check-windows-exe.ps1 target/release/vaultis-gui.exe
 #>
@@ -62,8 +62,19 @@ else {
     }
 }
 
+# Entry 6 is the debug directory. /Brepro adds an entry of type 16, REPRO: the time stamps
+# in the file are then a hash of its content, not the time it was linked.
+$Debug = U32 ($Directories + 8 * 6)
+$Types = @()
+if ($Debug) {
+    $At = FileOffset $Debug
+    $Entries = [Math]::Floor((U32 ($Directories + 8 * 6 + 4)) / 28)
+    for ($i = 0; $i -lt $Entries; $i++) { $Types += U32 ($At + 28 * $i + 12) }
+}
+if ($Types -notcontains 16) { $Failures.Add('not linked with /Brepro: no REPRO debug entry') }
+
 if ($Failures.Count) {
     foreach ($F in $Failures) { Write-Output "FAIL  ${Path}: $F" }
     exit 1
 }
-Write-Output "ok    ${Path}: GUI subsystem; ASLR (high entropy), DEP; Control Flow Guard, $Functions functions in its table"
+Write-Output "ok    ${Path}: GUI subsystem; ASLR (high entropy), DEP; Control Flow Guard, $Functions functions in its table; linked with /Brepro"
