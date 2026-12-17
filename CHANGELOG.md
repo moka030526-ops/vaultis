@@ -12,6 +12,13 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Changed
+
+- **Development builds take less disk.** `scripts/test.sh` deletes each configuration's
+  build when it ends and keeps its log (`KEEP_BUILDS=1` keeps the builds too), and
+  development builds carry line numbers without the variable data a debugger needs.
+  Release builds are unchanged.
+
 ## [0.8.1] — 2026-12-14
 
 A maintenance release: the two Windows build fixes the 0.8.0 audit asked for, Control Flow

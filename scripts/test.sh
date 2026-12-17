@@ -14,8 +14,10 @@
 #
 # Each configuration builds in its own target directory under target/matrix/, so they
 # can run at once: in a shared one, a build with other features would replace the
-# `vaultis` binary the crash tests launch while they run. The first run builds each
-# directory from scratch, later runs only what changed. The CPU cores are split
+# `vaultis` binary the crash tests launch while they run. Each directory is deleted when
+# its configuration ends (together they take tens of gigabytes), so a run builds from
+# scratch; KEEP_BUILDS=1 keeps them, and the next run builds only what changed. The logs
+# stay. The CPU cores are split
 # between the configurations, so a run never starts more compilers than one build
 # would. Logs: target/matrix/<name>.log. Needs cargo-nextest
 # (`cargo install --locked cargo-nextest`). Exits 1 if any configuration failed.
@@ -49,6 +51,7 @@ run() {
     CARGO_TARGET_DIR="$PWD/$out/$n" CARGO_BUILD_JOBS=$jobs bash -c "${CMD[$n]}" > "$out/$n.log" 2>&1
     rc=$?
     echo "$rc $(( SECONDS - t0 ))" > "$out/$n.status"
+    [[ -n "${KEEP_BUILDS:-}" ]] || rm -rf -- "${out:?}/${n:?}"
 }
 
 echo "==> ${names[*]} (in parallel, $jobs build jobs each; logs in $out/)"

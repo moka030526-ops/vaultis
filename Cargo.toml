@@ -28,6 +28,9 @@ overflow-checks = true
 # ~24 s. Debug assertions and overflow checks are separate settings and stay on;
 # release builds are not affected.
 opt-level = 1
+# File and line numbers in backtraces, without the variable data only a debugger reads:
+# that data is much of a build's size. For a debugger session: CARGO_PROFILE_DEV_DEBUG=full.
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
