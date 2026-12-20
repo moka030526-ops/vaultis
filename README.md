@@ -871,7 +871,7 @@ trade-off as it actually stands today.
 ## Development
 
 ```bash
-scripts/test.sh                         # every CI test configuration, side by side (needs cargo-nextest)
+scripts/test.sh                         # every CI test configuration (needs cargo-nextest)
 cargo test                              # unit + integration + property tests
 cargo test -p vaultis-core -p vaultis --features vaultis/fault-injection   # + crash / full-disk recovery
 cargo clippy --all-targets --all-features -- -D warnings   # lints

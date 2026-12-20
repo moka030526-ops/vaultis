@@ -31,10 +31,14 @@ holds earlier values, which they would drop. 0.5.0 and earlier have no such chec
 
 ### Changed
 
-- **Development builds take less disk.** `scripts/test.sh` deletes each configuration's
-  build when it ends and keeps its log (`KEEP_BUILDS=1` keeps the builds too), and
-  development builds carry line numbers without the variable data a debugger needs.
-  Release builds are unchanged.
+- **Development builds take less disk.** They carry line numbers without the variable data
+  a debugger needs. Release builds are unchanged.
+- **The tests run much faster.** `scripts/test.sh` builds all its configurations in the
+  ordinary `target/` directory, so it compiles only what changed: on a 24-core machine a run
+  takes 7 s when nothing has and about 11 s after an edit to the core, instead of 168 s. It
+  sizes itself from the cores and the free memory, reports each configuration as it ends,
+  and names the failed tests. `CLEAN=1` builds from scratch (124 s). The crash tests no
+  longer wait for Ubuntu's crash reporter, which took a second for each simulated crash.
 
 ### Fixed
 

@@ -606,7 +606,7 @@ app (Config); the per-tab CSV export and per-document export replace `decrypt` a
 
 ```bash
 cargo build --release                         # the app
-scripts/test.sh                               # every CI test configuration, side by side (nextest)
+scripts/test.sh                               # every CI test configuration (nextest); CLEAN=1 builds from scratch
 cargo test                                    # unit + integration + property (proptest) tests
 cargo clippy --all-targets --all-features -- -D warnings   # lints, kept clean
 cargo check --target x86_64-pc-windows-gnu    # Windows portability

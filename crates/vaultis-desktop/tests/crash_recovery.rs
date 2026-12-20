@@ -39,7 +39,15 @@ fn vault_pmv(dir: &Path) -> PathBuf {
 /// Run `crashop <scenario> <dir>` with an optional crash label. Returns whether
 /// the child exited successfully (false == aborted by the fault point / errored).
 fn run_crashop(dir: &Path, scenario: &str, crash_at: Option<&str>) -> bool {
-    let mut cmd = Command::new(bin());
+    // On Linux, a core limit of exactly 1 byte keeps the kernel from handing the aborted child
+    // to the system's crash reporter (0 does not): Ubuntu's takes them one at a time, a second each.
+    let mut cmd = if cfg!(target_os = "linux") {
+        let mut limited = Command::new("prlimit");
+        limited.args(["--core=1:1", bin()]);
+        limited
+    } else {
+        Command::new(bin())
+    };
     cmd.args(["crashop", scenario, dir.to_str().unwrap()]);
     if let Some(label) = crash_at {
         cmd.env("PMVAULT_CRASH_AT", label);
