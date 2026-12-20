@@ -273,6 +273,10 @@ only the optional subfolder and the filename.
 - Use **Copy** to copy a password so you can paste it elsewhere. For your safety
   the program **automatically clears the clipboard 15 seconds later** (and when
   you close the program), so a copied password doesn't linger.
+- A login can keep its **earlier** usernames and passwords. The latest is shown, with
+  the date it was created; when there are others, ◀ and ▶ under the field step through
+  them. In edit mode, **Create new** (or **Create random**, for a password) starts a new
+  one and keeps the old. Typing over a value corrects it instead.
 
 ## Changing the appearance (colors, size, typeface)
 
@@ -362,7 +366,9 @@ Notes:
 - Deletions are **not** carried over — if you deleted something here, an update won't bring
   it back (a record that depends on a document you deleted is simply skipped, and the
   preview says so).
-- It's wise to **back up first** (the update overwrites the matching records here).
+- It's wise to **back up first** (the update overwrites the matching records here, with
+  any earlier usernames and passwords only this copy had).
+- It refuses while a form has unsaved edits.
 
 ## Changing your master passwords
 
@@ -786,6 +792,8 @@ keeps a growing edit-history log, including every earlier value of every passwor
   encrypted: anyone with both passwords and a copy of the files could recover it.
 - **Trim edit history** removes it all, or everything before a `YYYY-MM-DD` date (UTC).
   The vault-wide audit log is always kept, and a `compacted` event is recorded in it.
+  The earlier usernames and passwords a login keeps (the ◀ ▶ control) are not edit
+  history, and stay.
 - **Preview** reports what would be reclaimed without changing anything.
 - **Compact now…** asks for confirmation, then compacts. It is **irreversible**, so by
   default it first backs the encrypted vault up to the **Backup** destination (which

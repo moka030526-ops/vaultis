@@ -4837,3 +4837,36 @@ fn the_copy_verification_rejects_every_kind_of_unfaithful_copy() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+// --- Dates of usernames and passwords ----------------------------------------
+
+/// A vault from a release without dates gets them from its history at every open (a
+/// read-only one included, which still writes nothing), so that trimming the history does
+/// not lose them.
+#[test]
+fn opening_an_older_vault_dates_its_passwords_before_the_history_is_trimmed() {
+    let path = tmp_path("dated");
+    let mut v = OpenVault::create(path.clone(), b"a", b"b", fast()).unwrap();
+    let mut a = Account::new().unwrap();
+    a.password = "pw".into();
+    a.history = vec![Change { at: 200, action: "created".into(), detail: String::new() }];
+    v.vault.accounts.push(a); // not `upsert`, which would date it
+    v.save().unwrap();
+    drop(v);
+
+    let before = std::fs::read(&path).unwrap();
+    let v = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
+    assert_eq!(v.vault.accounts[0].password_versions.at, 200);
+    assert_eq!(std::fs::read(&path).unwrap(), before, "a read-only open writes nothing");
+    drop(v);
+
+    let mut v = OpenVault::open(path.clone(), b"a", b"b").unwrap();
+    let all = CompactOptions { json: true, drop_all_history: true, ..Default::default() };
+    assert_eq!(v.compact(&all).unwrap().history_removed, 1);
+    drop(v);
+    let v = OpenVault::open_read_only(path.clone(), b"a", b"b").unwrap();
+    assert!(v.vault.accounts[0].history.is_empty());
+    assert_eq!(v.vault.accounts[0].password_versions.at, 200);
+    drop(v);
+    cleanup(&path);
+}

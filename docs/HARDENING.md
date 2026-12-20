@@ -141,6 +141,19 @@ tamper matrix, and full-crate mutation testing) on top of the static review.
   copy**. That invariant holds under both allocators (0 everywhere normally, 3 everywhere
   under a sanitizer) and fails the moment anything new starts retaining the password.
 
+#### D-2 (Low) — opening a vault leaves history entries in the JSON parser's buffer (accepted residual — deep audit 2026-12-16)
+
+* **Where:** `serde_json`, reached from `decode_vault_with_key` in `crates/vaultis-core/src/vault/vault_file.rs`.
+* **What:** `serde_json` unescapes a string that contains an escape in a buffer of its own,
+  and frees that buffer unwiped. Every history entry of a change contains quotes, so once a
+  vault has been opened, a password that was ever changed is left in freed heap. A string
+  without escapes, as most passwords are, does not go through that buffer.
+* **Measured:** with a stage that reopens the vault added to `memory_residue.rs`, ASan finds
+  **2** copies, and **0** when the history has no password change. Normal builds, dev and
+  release, give 0 both ways.
+* **Why not fixed:** the buffer is private to `serde_json`, and avoiding it means replacing
+  the parser of the whole file format. It is the same class as D-1, and as hard to reach.
+
 #### Retired assumption — "zeroize-on-drop can't be observed by a safe test"
 
 The mutation-testing note in §1 records `Key::drop` as an un-killable survivor on that
@@ -457,7 +470,7 @@ instead, which CI does not do at all.
 | R-4 | DoS via a crafted vault/volume | Header and manifest sizes are bounded and validated before allocation; oversized/short/garbage inputs are rejected, not trusted. |
 | R-5 | Header/AAD tamper accepted | Every header byte participates as AEAD AAD; flipping any byte fails authentication (test-confirmed). |
 | R-6 | Cross-record document leakage | `referenced_doc_ids` are per-record; the volume index does not alias chunks across records. |
-| R-7 | Residual unzeroized secrets elsewhere | Key material and password buffers use `Zeroizing`; F-1 was the only remaining growth-realloc gap on the new surface. |
+| R-7 | Residual unzeroized secrets elsewhere | Key material and password buffers use `Zeroizing`; F-1 was the only remaining growth-realloc gap on the new surface. (The history entry of a changed password was another: fixed 2026-12-16, `AUDIT_2026-12-16.md` L-1.) |
 | R-8 | Single-writer lock TOCTOU | The advisory `flock` is correct for the stated *single-instance-on-one-host* threat model; it is not claimed to defend against a multi-host shared filesystem, and that limitation is documented. |
 | R-9 | FFI `count()` truncates `usize` → `u32` | Unreachable: needs >4.29 B in-memory records in a single-user offline vault. Cosmetic; left as-is. |
 | R-10 | `scan_volume` (manifest-loss rebuild) adopts an uncommitted trailing frame that a normal reopen would roll back | Concerns only a single *unacknowledged* write after a compound double-fault; standard durability semantics, no integrity/secret/oracle impact. |

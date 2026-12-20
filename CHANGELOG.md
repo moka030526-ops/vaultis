@@ -12,12 +12,40 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+The vault format stays v4 and older vaults open unchanged. This must be released under a
+new version number: that is what makes 0.6.0 and later refuse to write to a vault that
+holds earlier values, which they would drop. 0.5.0 and earlier have no such check.
+
+### Added
+
+- **Earlier usernames and passwords, with dates.** Each login on Accounts, and each of the
+  four Real Estate portals, can keep several usernames and passwords. The latest shows
+  first; ◀ ▶ step through the others, and the creation date is below the field. When
+  editing, **Create new** starts a new value and **Create random** (passwords) generates
+  one; both keep the present value. Create random replaces the 🎲 button, which overwrote
+  the password. Values saved by an older release are dated from the edit history. *Trim
+  edit history* leaves all of this in place. The phone app shows the latest value only.
+- **They are in the CSV export too**, as new last columns (`usernames`, `passwords`, and
+  the same per portal) holding a JSON list of `[date, value]` pairs, latest first. The
+  existing columns are unchanged.
+
 ### Changed
 
 - **Development builds take less disk.** `scripts/test.sh` deletes each configuration's
   build when it ends and keeps its log (`KEEP_BUILDS=1` keeps the builds too), and
   development builds carry line numbers without the variable data a debugger needs.
   Release builds are unchanged.
+
+### Fixed
+
+- **An update from another vault could be undone by a form left open.** The form kept the
+  record as it was before the update, showed "unsaved changes", and its Save wrote the old
+  record back, an old password included. Every open form is now refreshed, and the update
+  refuses while one has unsaved edits, as compacting does.
+- **Changing a password left a copy of it in freed memory**, from writing the change into
+  the record's history. Found with a memory checker that never reuses freed memory; in a
+  normal build the same test found no copy. The history entry is now written into one
+  buffer, and the memory test covers a changed password.
 
 ## [0.8.1] — 2026-12-14
 

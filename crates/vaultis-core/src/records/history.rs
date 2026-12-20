@@ -1,6 +1,8 @@
 //! Per-record change history: recording field changes (with secrets masked), and
 //! compacting, measuring and trimming the history.
 
+use std::fmt::Write as _;
+
 use super::*;
 
 /// Trim every record's per-edit `history` log in `vault`. With `drop_all`, all
@@ -102,11 +104,11 @@ impl Change {
 /// Append a field change to `out` if `old != new` (full before/after values).
 pub(super) fn track(out: &mut Vec<Change>, at: i64, name: &str, old: &str, new: &str) {
     if old != new {
-        out.push(Change {
-            at,
-            action: "updated".into(),
-            detail: format!("{name}: {old:?} -> {new:?}"),
-        });
+        // Sized for the longest escape (6 bytes for one), because a buffer that grows is
+        // freed without being wiped, and this one may hold a password.
+        let mut detail = String::with_capacity(name.len() + 6 * (old.len() + new.len()) + 10);
+        let _ = write!(detail, "{name}: {old:?} -> {new:?}"); // writing to a String cannot fail
+        out.push(Change { at, action: "updated".into(), detail });
     }
 }
 

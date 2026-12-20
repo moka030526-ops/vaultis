@@ -912,3 +912,96 @@ pub(super) fn same_vault_path(a: &Path, b: &Path) -> bool {
         _ => a == b,
     }
 }
+
+/// One username or password: the value with 📋, and under it the ◀ ▶ control over its
+/// earlier values, the date the shown value was created and, when editing, the buttons that
+/// create a new one. Only the latest value can be edited. `reveal` is `None` for a username
+/// (not a secret, and never random).
+pub(super) fn credential_field(
+    ui: &mut egui::Ui,
+    mut slot: records::Slot<'_>,
+    record_id: &str,
+    reveal: Option<&mut bool>,
+    writable: bool,
+    copy_pw: &mut Option<Zeroizing<String>>,
+    copy_plain: &mut Option<String>,
+) {
+    // Which value is shown (0 = the latest), kept with the record it belongs to, so that
+    // moving to another record and back starts at the latest again.
+    let view_id = egui::Id::new(("credential_view", slot.field));
+    let view: Option<(String, usize)> = ui.data(|d| d.get_temp(view_id));
+    let count = slot.versions.older.len() + 1;
+    let shown = view.filter(|(id, _)| id == record_id).map_or(0, |(_, i)| i.min(count - 1));
+    let mut next = shown; // what the buttons ask for, shown from the next frame on
+
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            let editable = writable && shown == 0;
+            let value = if shown == 0 { &mut *slot.value } else { &mut slot.versions.older[shown - 1].value };
+            // Copy is a read, so both 📋 stay available in read-only mode.
+            if let Some(reveal) = reveal.as_deref() {
+                let width = fit_with_buttons(ui, 380.0, 1);
+                secret_text_edit(ui, slot.field, value, *reveal, editable, width, copy_pw);
+                if ui
+                    .button("📋")
+                    .on_hover_text("Copy to the clipboard (cleared automatically after 15 seconds)")
+                    .clicked()
+                {
+                    // Stash a self-wiping copy to act on after rendering.
+                    *copy_pw = Some(Zeroizing::new(value.clone()));
+                }
+            } else {
+                field_singleline_with_buttons(ui, value, editable, 380.0, 1);
+                if ui.add_enabled(!value.is_empty(), egui::Button::new("📋")).on_hover_text("Copy").clicked() {
+                    *copy_plain = Some(value.clone());
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if count > 1 {
+                if ui.add_enabled(shown > 0, egui::Button::new("◀").small()).on_hover_text("Newer").clicked() {
+                    next -= 1;
+                }
+                ui.label(egui::RichText::new(format!("{} of {count}", shown + 1)).small());
+                if ui.add_enabled(shown + 1 < count, egui::Button::new("▶").small()).on_hover_text("Older").clicked() {
+                    next += 1;
+                }
+            }
+            let has_value = !slot.value.trim().is_empty();
+            if shown > 0 || has_value {
+                let at = if shown == 0 { slot.versions.at } else { slot.versions.older[shown - 1].at };
+                let date = match at {
+                    0 => "when you save".to_string(),
+                    ..0 => "not recorded".to_string(),
+                    _ => format_time(at),
+                };
+                ui.label(egui::RichText::new(format!("Created: {date}")).weak().small());
+            }
+            if writable {
+                // With no value yet there is nothing to keep: just type into the field.
+                if ui
+                    .add_enabled(has_value, egui::Button::new("Create new").small())
+                    .on_hover_text("Start a new value. The latest one is kept as an earlier value.")
+                    .clicked()
+                {
+                    slot.create(String::new());
+                    next = 0;
+                }
+                if let Some(reveal) = reveal
+                    && ui
+                        .small_button("🎲 Create random")
+                        .on_hover_text("Generate a new password. The latest one is kept as an earlier value.")
+                        .clicked()
+                    // On the (unexpected) failure the present password stays as it is.
+                    && let Ok(pw) = password::generate(&GenOptions::default())
+                {
+                    slot.create(pw);
+                    // Show the password that was just generated.
+                    *reveal = true;
+                    next = 0;
+                }
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(view_id, (record_id.to_string(), next)));
+}

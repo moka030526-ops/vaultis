@@ -344,8 +344,9 @@ impl GuiApp {
                          encrypted blocks in the archive, where anyone with both passwords and a \
                          copy of the files could still recover it; removing them ends that. Each \
                          record's edit history keeps every earlier value, old passwords included; \
-                         trimming it removes them from the vault. The vault's own audit log is \
-                         always kept. An interruption leaves either the old vault or the \
+                         trimming it removes that record of them, but not the earlier \
+                         usernames and passwords a login keeps under ◀ ▶. The vault's own audit \
+                         log is always kept. An interruption leaves either the old vault or the \
                          compacted one.",
                     )
                     .weak(),
@@ -667,7 +668,7 @@ impl Default for CompactForm {
 }
 
 /// The tabs whose forms hold an edit buffer, with the names the tab bar shows.
-const EDIT_TABS: [(Tab, &str); 9] = [
+pub(super) const EDIT_TABS: [(Tab, &str); 9] = [
     (Tab::Urgent, "Urgent"),
     (Tab::Instructions, "Instructions"),
     (Tab::TrustWill, "Trust and Will"),

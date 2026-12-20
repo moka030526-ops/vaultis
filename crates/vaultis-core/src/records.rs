@@ -23,6 +23,7 @@ mod grouping; // account facets, account/asset trees, asset <-> account links
 mod history; // per-record change history
 mod search; // substring + "sounds like" search
 mod summary; // value buckets, owner summary, Zakat totals
+mod versions; // earlier usernames and passwords, with their dates
 
 pub use dates::*;
 pub use doc_paths::*;
@@ -30,6 +31,7 @@ pub use grouping::*;
 pub use history::*;
 pub use search::*;
 pub use summary::*;
+pub use versions::*;
 
 /// Unix-seconds "now" (0 if the clock is before the epoch).
 pub fn unix_now() -> i64 {
@@ -78,6 +80,11 @@ pub trait Record: Clone {
     /// record-link id lists (`linked_accounts`) are left untouched. Applied on
     /// every save and by the bulk [`trim_all_records`].
     fn trim_fields(&mut self) -> bool;
+    /// The record's usernames and passwords, which keep their earlier values (by default,
+    /// the record has none).
+    fn slots(&mut self) -> Vec<Slot<'_>> {
+        Vec::new()
+    }
 }
 
 /// Left/right-trim each string in place, zeroizing the old buffer before replacing
@@ -109,6 +116,7 @@ fn trim_strings_in_place(fields: &mut [&mut String]) -> bool {
 pub fn upsert<R: Record>(list: &mut Vec<R>, mut rec: R) {
     let now = unix_now();
     rec.set_updated_at(now);
+    rec.slots().iter_mut().for_each(|s| s.settle(now));
     match list.iter().position(|e| e.id() == rec.id()) {
         // Existing record at index `i`: this is an edit.
         Some(i) => {
@@ -244,8 +252,13 @@ pub struct Account {
     #[serde(default)]
     pub account_subtype: String,
     pub owner: String,
+    /// The latest username and password. Earlier ones, and the dates, are in `*_versions`.
     pub username: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub username_versions: Versions,
     pub password: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub password_versions: Versions,
     pub description: String,
     pub url: String,
     /// Date the account was closed, as `YYYY-MM-DD`. Blank while the account is
@@ -284,8 +297,12 @@ pub struct RealEstate {
     pub property_mgmt_url: String,
     #[serde(default)]
     pub property_mgmt_username: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub property_mgmt_username_versions: Versions,
     #[serde(default)]
     pub property_mgmt_password: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub property_mgmt_password_versions: Versions,
     /// Free-form notes for the property-management portal.
     #[serde(default)]
     pub property_mgmt_comment: String,
@@ -294,8 +311,12 @@ pub struct RealEstate {
     pub insurance_url: String,
     #[serde(default)]
     pub insurance_username: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub insurance_username_versions: Versions,
     #[serde(default)]
     pub insurance_password: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub insurance_password_versions: Versions,
     /// Free-form notes for the insurance portal.
     #[serde(default)]
     pub insurance_comment: String,
@@ -304,8 +325,12 @@ pub struct RealEstate {
     pub hoa_url: String,
     #[serde(default)]
     pub hoa_username: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub hoa_username_versions: Versions,
     #[serde(default)]
     pub hoa_password: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub hoa_password_versions: Versions,
     /// Free-form notes for the HOA portal.
     #[serde(default)]
     pub hoa_comment: String,
@@ -314,8 +339,12 @@ pub struct RealEstate {
     pub tax_portal_url: String,
     #[serde(default)]
     pub tax_portal_username: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub tax_portal_username_versions: Versions,
     #[serde(default)]
     pub tax_portal_password: String,
+    #[serde(default, skip_serializing_if = "Versions::is_empty")]
+    pub tax_portal_password_versions: Versions,
     /// Free-form notes for the tax portal.
     #[serde(default)]
     pub tax_portal_comment: String,
@@ -519,7 +548,7 @@ impl ZakatEntry {
 /// are identical across types; the per-type `diff` and `label` are passed as
 /// non-capturing closures (which coerce to `fn` pointers).
 macro_rules! impl_record {
-    ($ty:ty, $diff:expr, $label:expr, $trim:expr) => {
+    ($ty:ty, $diff:expr, $label:expr, $trim:expr $(, $slots:expr)?) => {
         impl Record for $ty {
             fn id(&self) -> &str {
                 &self.id
@@ -553,6 +582,10 @@ macro_rules! impl_record {
                 let f: fn(&mut $ty) -> bool = $trim;
                 f(self)
             }
+            $(fn slots(&mut self) -> Vec<Slot<'_>> {
+                let f: fn(&mut $ty) -> Vec<Slot<'_>> = $slots;
+                f(self)
+            })?
         }
     };
 }
@@ -693,7 +726,13 @@ impl_record!(
             &mut r.url,
             &mut r.closed_as_of,
             &mut r.description,
-        ])
+        ]) | trim_older(r.slots())
+    },
+    |r: &mut Account| {
+        vec![
+            Slot::new("username", &mut r.username, &mut r.username_versions),
+            Slot::new("password", &mut r.password, &mut r.password_versions),
+        ]
     }
 );
 
@@ -763,7 +802,19 @@ impl_record!(
             &mut r.tax_portal_password,
             &mut r.tax_portal_comment,
             &mut r.comments,
-        ])
+        ]) | trim_older(r.slots())
+    },
+    |r: &mut RealEstate| {
+        vec![
+            Slot::new("property_mgmt_username", &mut r.property_mgmt_username, &mut r.property_mgmt_username_versions),
+            Slot::new("property_mgmt_password", &mut r.property_mgmt_password, &mut r.property_mgmt_password_versions),
+            Slot::new("insurance_username", &mut r.insurance_username, &mut r.insurance_username_versions),
+            Slot::new("insurance_password", &mut r.insurance_password, &mut r.insurance_password_versions),
+            Slot::new("hoa_username", &mut r.hoa_username, &mut r.hoa_username_versions),
+            Slot::new("hoa_password", &mut r.hoa_password, &mut r.hoa_password_versions),
+            Slot::new("tax_portal_username", &mut r.tax_portal_username, &mut r.tax_portal_username_versions),
+            Slot::new("tax_portal_password", &mut r.tax_portal_password, &mut r.tax_portal_password_versions),
+        ]
     }
 );
 

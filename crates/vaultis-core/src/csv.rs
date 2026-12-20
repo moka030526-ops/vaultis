@@ -25,7 +25,7 @@
 //! user's explicit opt-in, and the front-ends move the FINAL assembled string into a
 //! `Zeroizing` buffer (and write the file 0600). The transient intermediates here — the
 //! growing `out` buffer's pre-reallocation copies, plus the small per-cell strings from
-//! `display_safe`/`esc` — are plain `String`s and are NOT zeroized, so password fragments
+//! `display_safe`/`esc`/`pairs` — are plain `String`s and are NOT zeroized, so password fragments
 //! can briefly linger in freed heap (cf. `vault::serialize_secret_json`, which pre-sizes to
 //! avoid this for the on-disk vault). That residue is deliberately tolerated here: the whole
 //! point of this export is to put those same secrets on disk in cleartext, so the marginal
@@ -33,7 +33,7 @@
 
 use crate::records::{
     self, Account, AssetLiability, GeneralDocument, Instruction, RealEstate, TaxFiling, TrustWill, Urgent, Vault,
-    ZakatEntry,
+    Versions, ZakatEntry,
 };
 
 /// The basename of a volume virtual path (`taxes/2024/<ts>/w2.pdf` -> `w2.pdf`).
@@ -99,6 +99,17 @@ fn join_names(ids: &[String], name_of: &impl Fn(&str) -> String) -> String {
 /// Resolve an optional single document id to its file name (empty when `None`/unresolved).
 fn opt_name(opt: &Option<String>, name_of: &impl Fn(&str) -> String) -> String {
     opt.as_deref().map(name_of).unwrap_or_default()
+}
+
+/// Every value of one username or password, latest first, as a JSON list of `[date, value]`
+/// pairs (JSON, because a password may hold any separator). Empty when there is no value.
+fn pairs(value: &str, versions: &Versions) -> String {
+    let date = |at: i64| if at > 0 { iso_utc(at) } else { String::new() };
+    let latest = (!value.is_empty()).then(|| (date(versions.at), value));
+    let all: Vec<(String, &str)> =
+        latest.into_iter().chain(versions.older.iter().map(|d| (date(d.at), d.value.as_str()))).collect();
+    // Strings always serialize, so the fallback is never taken.
+    if all.is_empty() { String::new() } else { serde_json::to_string(&all).unwrap_or_default() }
 }
 
 // --- Per-tab exporters -------------------------------------------------------
@@ -179,17 +190,21 @@ pub fn accounts_csv(rows: &[Account]) -> String {
         &[
             "id", "title", "account_type", "account_subtype", "owner", "username", "password",
             "description", "url", "closed_as_of", "review", "created", "updated",
+            "usernames", "passwords",
         ],
     );
     for r in rows {
         let review = yn(r.review);
         let created = iso_utc(r.created_at);
         let updated = iso_utc(r.updated_at);
+        let usernames = pairs(&r.username, &r.username_versions);
+        let passwords = pairs(&r.password, &r.password_versions);
         row(
             &mut out,
             &[
                 &r.id, &r.title, &r.account_type, &r.account_subtype, &r.owner, &r.username,
                 &r.password, &r.description, &r.url, &r.closed_as_of, review, &created, &updated,
+                &usernames, &passwords,
             ],
         );
     }
@@ -207,12 +222,24 @@ pub fn real_estate_csv(rows: &[RealEstate], name_of: impl Fn(&str) -> String) ->
             "insurance_password", "insurance_comment", "hoa_url", "hoa_username", "hoa_password",
             "hoa_comment", "tax_portal_url", "tax_portal_username", "tax_portal_password",
             "tax_portal_comment", "comments", "documents", "created", "updated",
+            "property_mgmt_usernames", "property_mgmt_passwords",
+            "insurance_usernames", "insurance_passwords",
+            "hoa_usernames", "hoa_passwords",
+            "tax_portal_usernames", "tax_portal_passwords",
         ],
     );
     for r in rows {
         let docs = join_names(&r.documents, &name_of);
         let created = iso_utc(r.created_at);
         let updated = iso_utc(r.updated_at);
+        let property_mgmt_usernames = pairs(&r.property_mgmt_username, &r.property_mgmt_username_versions);
+        let property_mgmt_passwords = pairs(&r.property_mgmt_password, &r.property_mgmt_password_versions);
+        let insurance_usernames = pairs(&r.insurance_username, &r.insurance_username_versions);
+        let insurance_passwords = pairs(&r.insurance_password, &r.insurance_password_versions);
+        let hoa_usernames = pairs(&r.hoa_username, &r.hoa_username_versions);
+        let hoa_passwords = pairs(&r.hoa_password, &r.hoa_password_versions);
+        let tax_portal_usernames = pairs(&r.tax_portal_username, &r.tax_portal_username_versions);
+        let tax_portal_passwords = pairs(&r.tax_portal_password, &r.tax_portal_password_versions);
         row(
             &mut out,
             &[
@@ -223,6 +250,10 @@ pub fn real_estate_csv(rows: &[RealEstate], name_of: impl Fn(&str) -> String) ->
                 &r.hoa_url, &r.hoa_username, &r.hoa_password, &r.hoa_comment, &r.tax_portal_url,
                 &r.tax_portal_username, &r.tax_portal_password, &r.tax_portal_comment, &r.comments,
                 &docs, &created, &updated,
+                &property_mgmt_usernames, &property_mgmt_passwords,
+                &insurance_usernames, &insurance_passwords,
+                &hoa_usernames, &hoa_passwords,
+                &tax_portal_usernames, &tax_portal_passwords,
             ],
         );
     }

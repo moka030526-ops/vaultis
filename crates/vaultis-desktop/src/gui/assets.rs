@@ -195,13 +195,8 @@ impl GuiApp {
         // as a button click (events are batched per repaint), and the deferred requests
         // below — Save/Delete, the document Export/Remove, and the link Add/Unlink — were
         // all captured against the CURRENTLY shown asset. Applying a same-frame nav swap
-        // first would retarget them at the NEIGHBOUR.
-        //
-        // Today `list_nav_target`'s `focused()` guard already blocks this (clicking a
-        // button focuses it), which is why the pinned test passes without this line. But
-        // that protection is emergent, and Accounts was given this explicit guard by audit
-        // A-8 while Assets — which has strictly MORE record-targeted deferred actions —
-        // was left relying on the implicit one. Belt and braces, matching Accounts.
+        // first would retarget them at the NEIGHBOUR. This guard is what prevents it, as on
+        // Accounts (audit A-8): `list_nav_target`'s `focused()` check does not.
         let record_action_pending = new
             || !matches!(action, FormAction::None)
             || !matches!(docreq, DocReq::None)

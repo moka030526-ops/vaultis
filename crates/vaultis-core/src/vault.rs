@@ -414,6 +414,7 @@ impl OpenVault {
         // is `Some(notice)` when the live `vault.pmv` was unreadable and we recovered
         // from an in-place redundant copy (§12.8); `None` on a normal open.
         let (mut vault, header, key, notice) = decrypt_with_redundancy(&path, pw1, pw2)?;
+        records::date_values(&mut vault);
         // Upgrade safety (see `vault/upgrade.rs`): the release that last WROTE the vault is
         // only known once it decrypts, and the open-time save below writes straight
         // after — so this is the one point where a vault from an older release can still be

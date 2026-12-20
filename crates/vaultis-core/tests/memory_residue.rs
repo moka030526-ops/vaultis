@@ -42,7 +42,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use vaultis_core::crypto::KdfParams;
-use vaultis_core::records::{self, Account};
+use vaultis_core::records::{self, Account, Record as _};
 use vaultis_core::vault::OpenVault;
 use zeroize::Zeroize;
 
@@ -109,7 +109,7 @@ fn secrets_do_not_survive_in_process_memory_after_the_vault_is_dropped() {
     // create -> save -> drop". Each stage drops everything before being photographed.
     let (kdf_pw, _) = measure("kdf"); // the two-password Argon2id derivation, alone
     let (create_pw, create_rec) = measure("create"); // + OpenVault::create
-    let (record_pw, record_rec) = measure("record"); // + the record, still no save
+    let (record_pw, record_rec) = measure("record"); // + the record and a new password for it, still no save
     let (save_pw, save_rec) = measure("drop"); // + save(): serialize -> encrypt -> write
 
     // GUARANTEE 1 — vaultis's own record secrets are wiped. `Account` is
@@ -263,6 +263,11 @@ fn child(mode: &str, seed: &str) {
             a.title = "residue probe".into();
             a.username = "probe".into();
             a.password = secret_rec.clone();
+            records::upsert(&mut v.vault.accounts, a);
+            // Then create a new password: the sentinel moves to the earlier values, and is
+            // written into the history entry of the change.
+            let mut a = v.vault.accounts[0].clone();
+            a.slots()[1].create("another password".into());
             records::upsert(&mut v.vault.accounts, a);
         }
         if mode != "create" && mode != "record" {

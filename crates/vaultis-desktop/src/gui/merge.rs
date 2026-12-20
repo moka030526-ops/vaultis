@@ -37,7 +37,7 @@ impl GuiApp {
         });
         ui.add_space(2.0);
         ui.label(
-            egui::RichText::new("One-way and additive — nothing in this vault is ever deleted by an update.")
+            egui::RichText::new("One-way and additive — no record or document in this vault is ever deleted by an update.")
                 .weak()
                 .small(),
         );
@@ -57,7 +57,7 @@ impl GuiApp {
                     egui::RichText::new(
                         "Choose the OTHER vault's folder and enter ITS two passwords. The other vault \
                          is opened read-only; this vault is only changed when you click Apply on the \
-                         next screen. Nothing here is deleted — only newer/new records are pulled in.",
+                         next screen. No record here is deleted — only newer/new ones are pulled in.",
                     )
                     .weak(),
                 );
@@ -76,10 +76,6 @@ impl GuiApp {
                 ui.add_space(10.0);
                 if ui.button("Preview update").clicked() {
                     do_preview = true;
-                }
-                if let Some(err) = &self.merge_error {
-                    ui.add_space(8.0);
-                    ui.colored_label(egui::Color32::from_rgb(200, 80, 80), err);
                 }
             } else if let Some(plan) = self.merge_plan.as_ref() {
                 // --- Phase 2: show the computed plan; Apply or Cancel. ---
@@ -148,6 +144,10 @@ impl GuiApp {
                         do_reset = true;
                     }
                 });
+            }
+            if let Some(err) = &self.merge_error {
+                ui.add_space(8.0);
+                ui.colored_label(egui::Color32::from_rgb(200, 80, 80), err);
             }
         });
 
@@ -221,7 +221,12 @@ impl GuiApp {
 
     /// Apply the previewed patch (copy blobs, replace/insert records, save), then return to
     /// Config with a status summary. Recomputes against the held source handle internally.
+    /// Refused while any form holds unsaved edits, as compacting is.
     pub(super) fn merge_apply(&mut self) {
+        if let Some((_, name)) = config::EDIT_TABS.into_iter().find(|(tab, _)| self.has_unsaved_edits_in(*tab)) {
+            self.merge_error = Some(format!("Save or discard the open edit on the {name} tab before updating."));
+            return;
+        }
         // Disjoint field borrows: `self.vault` (mut) and `self.merge_source` (shared).
         let result = match (self.vault.as_mut(), self.merge_source.as_ref()) {
             (Some(cur), Some(src)) => cur.apply_merge_from(src),
@@ -240,11 +245,12 @@ impl GuiApp {
                     report.categories_added,
                     if report.records_skipped > 0 { format!(" {} skipped.", report.records_skipped) } else { String::new() },
                 );
-                // A merge rewrites collections underneath the UI. Every other tab re-reads
-                // the vault as it renders, but Zakat renders from its own table buffer — so
-                // without this re-seed the tab would keep showing the pre-merge ledger, and
-                // its next Save would write those stale rows back over the merged ones.
-                self.sync_edit_buffer(Tab::Zakat);
+                // A merge rewrites records underneath the open forms. None held unsaved
+                // edits, so re-read them all: a form left with the old record would write it
+                // back over the merged one on its next Save.
+                for (tab, _) in config::EDIT_TABS {
+                    self.sync_edit_buffer(tab);
+                }
                 self.reset_merge();
                 self.screen = Screen::Config;
             }

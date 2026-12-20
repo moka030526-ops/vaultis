@@ -1195,9 +1195,12 @@ fn no_tab_truncates_content_without_offering_a_scrollbar() {
                 let mut ac = Account::new().unwrap();
                 ac.title = LONG.into(); ac.url = LONG.into(); ac.description = LONG.into();
                 ac.username = LONG.into(); ac.password = LONG.into();
+                let earlier = || vec![records::DatedValue { at: 1, value: LONG.into() }];
+                ac.slots().into_iter().for_each(|s| s.versions.older = earlier());
                 app.edit_account = Some(ac);
                 let mut re = RealEstate::new().unwrap();
                 re.address = LONG.into(); re.comments = LONG.into();
+                re.slots().into_iter().for_each(|s| s.versions.older = earlier());
                 app.edit_realestate = Some(re);
                 let mut tf = TaxFiling::new().unwrap();
                 tf.notes = LONG.into();
@@ -1236,22 +1239,64 @@ fn no_tab_truncates_content_without_offering_a_scrollbar() {
     }
 }
 
+/// Release a click on `label` and press ↓ in ONE frame, as egui batches real input.
+/// (`Harness::step` gives every event queued by `click` and `key_press` its own frame.)
+fn click_with_arrow_down(h: &mut egui_kittest::Harness, label: &str) {
+    use egui_kittest::kittest::Queryable as _;
+    let (pos, modifiers) = (h.get_by_label(label).rect().center(), egui::Modifiers::NONE);
+    let mouse = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
+    let key = egui::Key::ArrowDown;
+    h.input_mut().events.extend([egui::Event::PointerMoved(pos), mouse(true)]);
+    h.step();
+    let arrow = egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    h.input_mut().events.extend([mouse(false), arrow]);
+    h.run();
+}
+
+/// The race of the test below, on the Accounts tab, where audit A-8 found it.
+#[test]
+fn same_frame_arrow_does_not_retarget_a_delete_on_the_accounts_tab() {
+    let (mut app, path) = app_unlocked("acctnavrace");
+    for title in ["AAA-first", "BBB-second", "CCC-third"] {
+        let mut a = Account::new().unwrap();
+        a.title = title.into();
+        app.vault.as_mut().unwrap().vault.accounts.push(a);
+    }
+    app.tab = Tab::Accounts;
+    app.acct_grouped = false;
+    app.edit_account = app.vault_ref().vault.accounts.first().cloned();
+
+    let app = std::cell::RefCell::new(app);
+    let mut h = egui_kittest::Harness::builder()
+        .with_size(egui::vec2(1200.0, 1600.0))
+        .build_ui(|ui| app.borrow_mut().render(ui));
+    h.run();
+    click_with_arrow_down(&mut h, "🗑 Delete");
+    let left = || app.borrow().vault_ref().vault.accounts.iter().map(|r| r.title.clone()).collect::<Vec<_>>();
+    assert_eq!(left(), ["BBB-second", "CCC-third"], "the account on show is the one deleted");
+
+    // The same for the confirmation asked when an asset links the account.
+    {
+        let mut app = app.borrow_mut();
+        let shown = app.vault_ref().vault.accounts[0].clone();
+        let mut asset = AssetLiability::new().unwrap();
+        asset.linked_accounts.push(shown.id.clone());
+        app.vault.as_mut().unwrap().vault.assets.push(asset);
+        app.pending_account_delete = Some(shown.id.clone());
+        app.edit_account = Some(shown);
+    }
+    h.run();
+    click_with_arrow_down(&mut h, "Delete anyway");
+    assert_eq!(left(), ["CCC-third"], "the confirmed delete goes through, on the account on show");
+    cleanup(&path);
+}
+
 /// A keyboard arrow landing in the SAME egui frame as a Delete click on the Assets
-/// tab must not retarget the delete at the neighbouring record.
-///
-/// The 2026-07-03 audit found and fixed exactly this on the ACCOUNTS tab, where the
-/// fix is an explicit `record_action_pending` guard. The Assets call site has no such
-/// guard — it still carries the pre-fix comment ("they can't both happen in one
-/// frame") — so it looks like the sibling bug was missed. It was not: Assets is
-/// protected by a subtler mechanism, the `focused()` check inside `list_nav_target`
-/// (clicking a button focuses it, which suppresses list nav for that frame).
-///
-/// That protection is emergent rather than stated, so this test exists to pin it: if
-/// the focus guard is ever relaxed, Assets silently regains the data-loss bug that
-/// Accounts was explicitly fixed for. The controls below keep the test honest.
+/// tab must not retarget the delete at the neighbouring record. The explicit
+/// `record_action_pending` guard prevents it. The controls below keep the test honest.
 #[test]
 fn same_frame_arrow_does_not_retarget_a_delete_on_the_assets_tab() {
-    use egui_kittest::{kittest::Queryable, Harness};
+    use egui_kittest::Harness;
 
     let (mut app, path) = app_unlocked("navrace");
     {
@@ -1278,9 +1323,6 @@ fn same_frame_arrow_does_not_retarget_a_delete_on_the_assets_tab() {
         .build_ui(|ui| app.borrow_mut().render(ui));
     h.run();
 
-    // Queue BOTH in the same frame: the arrow key and the Delete click. egui batches
-    // input per repaint, so this is exactly what a real keypress landing alongside a
-    // click looks like.
     // CONTROL: the arrow key alone must really move the selection. Without this the
     // assertion below would pass vacuously — an arrow key that does nothing in the
     // harness would "prove" the absence of a race it never exercised.
@@ -1299,9 +1341,7 @@ fn same_frame_arrow_does_not_retarget_a_delete_on_the_assets_tab() {
         "control: ArrowUp must move it back, so the delete below targets the first record"
     );
 
-    h.get_by_label("🗑 Delete").click();
-    h.key_press(egui::Key::ArrowDown);
-    h.run();
+    click_with_arrow_down(&mut h, "🗑 Delete");
 
     let a = app.borrow();
     let ids: Vec<String> = a.vault_ref().vault.assets.iter().map(|r| r.id.clone()).collect();
@@ -2665,6 +2705,59 @@ fn merge_preview_then_apply_updates_vault_and_copies_blob() {
     cleanup(&c_path);
 }
 
+/// A form left holding the pre-merge record would write it back over the merged one on its
+/// next Save, so a merge waits for unsaved edits and then refreshes every open form.
+#[test]
+fn a_merge_waits_for_unsaved_edits_and_refreshes_open_forms() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let (mut app, path) = app_unlocked("merge-open-form");
+    let mut a = Account::new().unwrap();
+    a.title = "Bank".into();
+    a.password = "old-pw".into();
+    records::upsert(&mut app.vault.as_mut().unwrap().vault.accounts, a);
+    let saved = app.vault_ref().vault.accounts[0].clone();
+    // The other vault holds a newer copy of the record, with another password.
+    let src = tmp("merge-open-form-src");
+    let mut s = OpenVault::create(src.clone(), b"s1", b"s2", fast()).unwrap();
+    s.vault.accounts.push(saved.clone());
+    s.vault.accounts[0].password = "new-pw".into();
+    s.vault.accounts[0].updated_at += 60;
+    s.save().unwrap();
+    drop(s);
+    app.merge_src_dir = src.parent().unwrap().display().to_string();
+    app.merge_pw1 = "s1".into();
+    app.merge_pw2 = "s2".into();
+    app.merge_preview();
+    app.screen = Screen::Merge;
+    app.edit_account = Some(saved.clone());
+    app.edit_account.as_mut().unwrap().title.push('!');
+
+    let app = std::cell::RefCell::new(app);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_max_steps(64)
+        .build_ui(|ui| app.borrow_mut().render(ui));
+    h.run();
+    h.get_by_label("Apply update").click();
+    h.run();
+    h.get_by_label_contains("Save or discard the open edit on the Accounts tab"); // and says so
+    assert_eq!(app.borrow().vault_ref().vault.accounts[0].password, "old-pw", "nothing was merged");
+
+    app.borrow_mut().edit_account = Some(saved);
+    h.get_by_label("Apply update").click();
+    h.run();
+    {
+        let app = app.borrow();
+        assert_eq!(app.vault_ref().vault.accounts[0].password, "new-pw");
+        assert_eq!(app.edit_account.as_ref().unwrap().password, "new-pw", "the open form follows the merge");
+        assert!(!app.has_unsaved_edits_in(Tab::Accounts));
+    }
+    drop(h);
+    cleanup(&path);
+    cleanup(&src);
+}
+
 #[test]
 fn merge_preview_wrong_password_gives_generic_error() {
     let s_path = tmp("merge-gui-badpw-src");
@@ -3621,5 +3714,212 @@ fn a_failed_compaction_returns_to_the_unlock_screen_and_keeps_the_vault() {
     assert!(app.auth_error.as_deref().unwrap_or("").contains("Compacting was interrupted"));
     let re = OpenVault::open(path.clone(), b"a", b"b").expect("the vault on disk still opens");
     assert_eq!(re.vault.accounts[0].history.len(), 2, "and still has its history");
+    cleanup(&path);
+}
+
+// --- Earlier usernames and passwords ------------------------------------------
+
+/// Whether the (only) button with this label can be pressed.
+fn enabled(h: &egui_kittest::Harness, label: &str) -> bool {
+    use egui_kittest::kittest::{NodeT as _, Queryable as _};
+    !h.get_by_label(label).accesskit_node().is_disabled()
+}
+
+/// Whether a text box shows exactly `value` (a masked one shows dots instead).
+fn shows(h: &egui_kittest::Harness, value: &str) -> bool {
+    use egui_kittest::kittest::Queryable as _;
+    h.query_all_by_value(value).next().is_some()
+}
+
+/// Create new / Create random keep the present value, ◀ ▶ step through the values, and a
+/// read-only session can step but not create.
+#[test]
+fn account_password_versions_can_be_created_and_stepped_through() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let (mut app, path) = app_unlocked("versions");
+    app.tab = Tab::Accounts;
+    let mut a = Account::new().unwrap();
+    a.title = "Bank".into();
+    a.owner = "Jane".into();
+    a.password = "first-pw".into();
+    records::upsert(&mut app.vault.as_mut().unwrap().vault.accounts, a);
+    app.edit_account = app.vault_ref().vault.accounts.first().cloned();
+
+    let app = std::cell::RefCell::new(app);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1100.0, 900.0))
+        .with_max_steps(64)
+        .build_ui(|ui| app.borrow_mut().render(ui));
+    h.run();
+    assert_eq!(h.query_all_by_label("▶").count(), 0, "one value: nothing to step through");
+
+    // Left blank, a new value is undone by Save. (The password's button is the enabled one:
+    // the account has no username to replace.)
+    let create_new = |h: &Harness| {
+        use egui_kittest::kittest::NodeT as _;
+        h.query_all_by_label("Create new").find(|n| !n.accesskit_node().is_disabled()).unwrap().click();
+    };
+    create_new(&h);
+    h.run();
+    assert_eq!(app.borrow().edit_account.as_ref().unwrap().password, "");
+    assert!(app.borrow().has_unsaved_edits());
+    assert_eq!(h.query_all_by_label_contains("Created: ").count(), 0, "a blank value has no date");
+    h.get_by_label("▶").click();
+    h.run();
+    assert_eq!(h.query_all_by_label_contains("Created: ").count(), 1, "the earlier one has");
+    h.get_by_label("💾 Save").click(); // with the earlier value on show, which the undo takes away
+    h.run();
+    assert_eq!(app.borrow().edit_account.as_ref().unwrap().password, "first-pw");
+    assert!(!app.borrow().has_unsaved_edits());
+
+    h.get_by_label("🎲 Create random").click();
+    h.run();
+    h.get_by_label("🎲 Create random").click(); // replaces the unsaved one
+    h.run();
+    let random = {
+        let app = app.borrow();
+        let r = app.edit_account.as_ref().unwrap();
+        assert!(app.reveal_all && !r.password.is_empty() && r.password != "first-pw");
+        assert_eq!(r.password_versions.older.len(), 1);
+        assert_eq!(r.password_versions.older[0].value, "first-pw");
+        r.password.clone()
+    };
+    h.get_by_label("Created: when you save");
+    h.get_by_label("1 of 2");
+    assert!(shows(&h, &random) && !enabled(&h, "◀") && enabled(&h, "▶"));
+    h.get_by_label("▶").click();
+    h.run();
+    h.get_by_label("2 of 2");
+    assert!(shows(&h, "first-pw") && enabled(&h, "◀") && !enabled(&h, "▶"));
+
+    // Read-only: still steps through, offers nothing to create.
+    app.borrow_mut().writable = false;
+    h.run();
+    assert!(shows(&h, "first-pw"));
+    assert_eq!(h.query_all_by_label("Create new").count(), 0);
+    assert_eq!(h.query_all_by_label("🎲 Create random").count(), 0);
+    h.get_by_label("◀").click();
+    h.run();
+    h.get_by_label("1 of 2");
+    assert!(shows(&h, &random));
+    h.get_by_label("▶").click();
+    h.run();
+
+    // Another record, and back: the latest value again, never a remembered earlier one.
+    let first = app.borrow().edit_account.clone();
+    app.borrow_mut().edit_account = Account::new().ok();
+    h.run();
+    app.borrow_mut().edit_account = first;
+    h.run();
+    h.get_by_label("1 of 2");
+    drop(h);
+    cleanup(&path);
+}
+
+/// 📋 copies the value on show, whichever one that is.
+#[test]
+fn copy_takes_the_value_on_show() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let mut a = Account::new().unwrap();
+    for (slot, name) in a.slots().into_iter().zip(["user", "pw"]) {
+        *slot.value = format!("latest-{name}");
+        let at = records::NOT_RECORDED;
+        slot.versions.older = vec![records::DatedValue { at, value: format!("earlier-{name}") }];
+    }
+    let (rec, pw, plain) = (std::cell::RefCell::new(a), std::cell::RefCell::new(None), std::cell::RefCell::new(None));
+    let mut h = Harness::new_ui(|ui| {
+        let a = &mut *rec.borrow_mut();
+        let user = records::Slot::new("username", &mut a.username, &mut a.username_versions);
+        credential_field(ui, user, "id", None, false, &mut pw.borrow_mut(), &mut plain.borrow_mut());
+        let pass = records::Slot::new("password", &mut a.password, &mut a.password_versions);
+        credential_field(ui, pass, "id", Some(&mut false), false, &mut pw.borrow_mut(), &mut plain.borrow_mut());
+    });
+    for which in ["latest", "earlier"] {
+        h.run();
+        for i in 0..2 {
+            h.query_all_by_label("📋").nth(i).unwrap().click();
+            h.run();
+        }
+        assert_eq!(plain.borrow().as_deref(), Some(format!("{which}-user").as_str()));
+        assert_eq!(pw.borrow().as_ref().map(|z: &Zeroizing<String>| z.as_str()), Some(format!("{which}-pw").as_str()));
+        for i in 0..2 {
+            h.query_all_by_label("▶").nth(i).unwrap().click();
+            h.run();
+        }
+    }
+    assert_eq!(h.query_all_by_label("Created: not recorded").count(), 2);
+}
+
+/// Typing reaches the latest value in edit mode, and nothing else.
+#[test]
+fn only_the_latest_value_can_be_edited_and_only_in_edit_mode() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    for (writable, step_back, want) in [(true, false, "Xlatest"), (false, false, "latest"), (true, true, "latest")] {
+        let mut a = Account::new().unwrap();
+        a.password = "latest".into();
+        a.password_versions.older = vec![records::DatedValue { at: 1, value: "earlier".into() }];
+        let rec = std::cell::RefCell::new(a);
+        let mut h = Harness::new_ui(|ui| {
+            let a = &mut *rec.borrow_mut();
+            let pass = records::Slot::new("password", &mut a.password, &mut a.password_versions);
+            credential_field(ui, pass, "id", Some(&mut true), writable, &mut None, &mut None);
+        });
+        h.run();
+        if step_back {
+            h.get_by_label("▶").click();
+            h.run();
+        }
+        let field = || egui_kittest::kittest::By::new().role(egui::accesskit::Role::TextInput);
+        h.get(field()).focus();
+        h.run();
+        h.key_press(egui::Key::Home);
+        h.get(field()).type_text("X");
+        h.run();
+        let a = rec.borrow();
+        let case = format!("writable {writable}, stepped back {step_back}");
+        assert_eq!((a.password.as_str(), a.password_versions.older[0].value.as_str()), (want, "earlier"), "{case}");
+    }
+}
+
+/// The eight portal fields each show their own earlier values, in their own card.
+#[test]
+fn every_portal_field_steps_through_its_own_values() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let (mut app, path) = app_unlocked("reversions");
+    app.tab = Tab::RealEstate;
+    app.re_reveal_all = true;
+    let mut r = RealEstate::new().unwrap();
+    let mut fields = Vec::new();
+    for slot in r.slots() {
+        fields.push(slot.field);
+        *slot.value = "now".into();
+        slot.versions.older = vec![records::DatedValue { at: 1, value: format!("earlier {}", slot.field) }];
+    }
+    app.edit_realestate = Some(r);
+
+    let app = std::cell::RefCell::new(app);
+    let mut h = Harness::builder()
+        .with_size(egui::vec2(1100.0, 2400.0))
+        .with_max_steps(64)
+        .build_ui(|ui| app.borrow_mut().render(ui));
+    h.run();
+    for i in 0..fields.len() {
+        h.query_all_by_label("▶").nth(i).expect("one control per field").click();
+        h.run();
+    }
+    let mut above = 0.0;
+    for field in fields {
+        let shown = format!("earlier {field}");
+        // A password is in a text box; a username that cannot be edited is plain text.
+        let mut nodes = h.query_all_by_value(&shown).chain(h.query_all_by_label(&shown));
+        let top = nodes.next().unwrap_or_else(|| panic!("{shown:?} is not on show")).rect().top();
+        assert!(top > above, "{field} is out of place");
+        above = top;
+    }
+    drop(h);
     cleanup(&path);
 }

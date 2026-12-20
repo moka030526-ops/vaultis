@@ -1062,11 +1062,25 @@ pub(crate) const TOPICS: &[Topic] = &[
             ),
             Block::Sub("Generating a new, strong password"),
             Block::P(
-                "Clicking 🎲 fills the field with a strong, randomly generated password and turns \
+                "Clicking 🎲 Create random makes a strong, randomly generated password and turns \
                  reveal on automatically so you can actually see and, if you like, write down what \
-                 it generated. It REPLACES whatever was already typed in that field — copy the old \
-                 value first if you might still need it.",
+                 it generated. The password it takes over from is kept as an earlier value.",
             ),
+            Block::Sub("Earlier usernames and passwords"),
+            Block::P(
+                "Every username and password can keep its earlier values, each with the date it was \
+                 created. The latest one is always shown first; when there are others, ◀ and ▶ under \
+                 the field step through them, and 📋 copies the one you are looking at.",
+            ),
+            Block::Bullets(&[
+                "Create new starts a blank value and keeps the present one as an earlier value. \
+                 Nothing is stored until you Save, and a new value left blank is dropped.",
+                "Typing over the latest value corrects it: it keeps its date, and no earlier value \
+                 is added.",
+                "Earlier values cannot be edited, or deleted one by one. Deleting the record \
+                 deletes them with it.",
+                "A CSV export lists them all, with their dates, in its last columns.",
+            ]),
             Block::Sub("Copying a password to the clipboard"),
             Block::P(
                 "Clicking 📋 copies the password to your clipboard, flagged along the way to be \
@@ -1394,11 +1408,14 @@ pub(crate) const TOPICS: &[Topic] = &[
             ),
             Block::Bullets(&[
                 "One-way only: the OTHER vault is only ever opened read-only during this process, and is never itself changed.",
-                "Additive only: nothing already in THIS vault is ever deleted by an update.",
+                "Additive only: no record or document already in THIS vault is ever deleted by an update.",
+                "An updated record arrives whole, and replaces the one here. Earlier usernames and \
+                 passwords that only this copy of the record had are not kept.",
                 "Previewed first: the exact list of every change is shown to you before anything is actually applied.",
             ]),
             Block::Steps(&[
-                "In Config, click \"Update from another vault…\" (write mode only).",
+                "Save or discard any open edit, then in Config click \"Update from another vault…\" \
+                 (write mode only).",
                 "Choose the other vault's folder — pasting a quoted path is fine — and type ITS \
                  own two passwords, not this vault's.",
                 "Read through the preview carefully: every record about to be added or updated, \
@@ -1433,7 +1450,7 @@ pub(crate) const TOPICS: &[Topic] = &[
                  because it rewrites the whole vault:"),
             Block::Rows(&[
                 ("Remove leftover document blocks", "Re-packs the document archive from scratch, dropping the leftover blocks."),
-                ("Trim edit history → All of it", "Drops ALL recorded edit history, for every record."),
+                ("Trim edit history → All of it", "Drops ALL recorded edit history, for every record. The earlier usernames and passwords you can step through with ◀ ▶ are not history, and stay."),
                 ("Trim edit history → Older than", "Keeps history from that date (YYYY-MM-DD, UTC) onward, discarding anything older."),
                 ("Preview", "Reports exactly what would be reclaimed, without changing anything."),
                 ("Compact now…", "Asks you to confirm, then compacts. It cannot be undone."),

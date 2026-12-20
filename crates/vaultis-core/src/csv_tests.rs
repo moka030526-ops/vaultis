@@ -280,3 +280,29 @@ fn zakat_csv_never_emits_a_non_finite_remaining() {
     let cells: Vec<&str> = line.split(',').collect();
     assert_eq!(cells[4], "", "the remaining cell is empty, not a fabricated number");
 }
+
+#[test]
+fn every_dated_username_and_password_is_exported_as_pairs() {
+    let mut a = Account::new().unwrap();
+    a.password = "n,\"w".into();
+    a.password_versions.at = 86_400;
+    a.password_versions.older =
+        [(records::NOT_RECORDED, "old"), (0, "x")].map(|(at, v)| records::DatedValue { at, value: v.into() }).into();
+    let out = accounts_csv(&[a]);
+    let lines: Vec<&str> = out.split("\r\n").collect();
+    assert!(lines[0].ends_with(",created,updated,usernames,passwords"), "{}", lines[0]);
+    // Unescape the last cell; the one before it (no username) is empty.
+    let (_, cell) = lines[1].split_once("Z,,\"").expect("an empty usernames cell, then the pairs");
+    let json = cell.strip_suffix('"').unwrap().replace("\"\"", "\"");
+    let pairs: Vec<(String, String)> = serde_json::from_str(&json).unwrap();
+    let want = [("1970-01-02 00:00:00Z", "n,\"w"), ("", "old"), ("", "x")];
+    assert_eq!(pairs, want.map(|(at, v)| (at.to_string(), v.to_string())));
+
+    let mut r = RealEstate::new().unwrap();
+    r.hoa_password = "hoa-pw".into();
+    let out = real_estate_csv(&[r], echo);
+    let lines: Vec<&str> = out.split("\r\n").collect();
+    let col = lines[0].split(',').position(|h| h == "hoa_passwords").unwrap();
+    assert_eq!(lines[0].split(',').count() - col, 3, "followed by the tax portal's two");
+    assert!(lines[1].ends_with("\"\"hoa-pw\"\"]]\",,"), "{}", lines[1]);
+}

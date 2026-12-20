@@ -205,6 +205,13 @@ fn dump(dir: &Path) {
     // dumps a second apart differ there. Mask it; everything else must match exactly.
     let mut v = serde_json::to_value(&ov.vault).unwrap();
     v["last_opened_at"] = serde_json::Value::String("<the time of this open>".into());
+    // Releases up to 0.8.1 do not know a login's dates and earlier values, so leave those
+    // out of the comparison.
+    for kind in ["accounts", "real_estate"] {
+        for rec in v[kind].as_array_mut().into_iter().flatten() {
+            rec.as_object_mut().unwrap().retain(|key, _| !key.ends_with("_versions"));
+        }
+    }
     writeln!(out, "{}", serde_json::to_string_pretty(&v).unwrap()).unwrap();
     for id in read_ids(dir) {
         match ov.read_document(&id) {

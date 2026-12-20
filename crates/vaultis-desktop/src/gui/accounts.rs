@@ -242,7 +242,6 @@ impl GuiApp {
         let mut select = None;
         let mut export = false;
         let mut action = FormAction::None;
-        let mut generate = false;
         // Deferred password-copy: `None` unless the user clicks copy, in which
         // case it holds the secret in a self-wiping `Zeroizing<String>`.
         let mut copy_pw: Option<Zeroizing<String>> = None;
@@ -341,32 +340,15 @@ impl GuiApp {
                         field_singleline(ui, &mut r.owner, w, 420.0);
                         ui.end_row();
                         ui.label("Username");
-                        ui.horizontal(|ui| {
-                            field_singleline_with_buttons(ui, &mut r.username, w, 380.0, 1);
-                            // Copy is a read, so it stays available even in read-only mode;
-                            // disabled only when the field is empty (nothing to copy).
-                            if ui.add_enabled(!r.username.is_empty(), egui::Button::new("📋")).on_hover_text("Copy").clicked() {
-                                copy_plain = Some(r.username.clone());
-                            }
-                        });
+                        let slot = records::Slot::new("username", &mut r.username, &mut r.username_versions);
+                        credential_field(ui, slot, &r.id, None, w, &mut copy_pw, &mut copy_plain);
                         ui.end_row();
                         ui.label("Password");
-                        ui.horizontal(|ui| {
-                            // Masked unless the single global "reveal all" toggle is on (there
-                            // is no per-record reveal). `secret_text_edit` (audit R-7) scrubs
-                            // egui's undo buffer and re-routes the built-in copy through the
-                            // history-excluded clipboard path. Read-only: the field is shown,
-                            // selectable, and copyable, but not editable.
-                            secret_text_edit(ui, "acct_pw", &mut r.password, self.reveal_all, w, fit_with_buttons(ui, 280.0, 2), &mut copy_pw);
-                            // Generate is only useful when you can save; copy is a read.
-                            if w && ui.button("🎲").on_hover_text("Generate").clicked() {
-                                generate = true;
-                            }
-                            if ui.button("📋").on_hover_text("Copy").clicked() {
-                                // Stash a self-wiping copy to act on after rendering.
-                                copy_pw = Some(Zeroizing::new(r.password.clone()));
-                            }
-                        });
+                        // Masked unless the single global "reveal all" toggle is on (there is
+                        // no per-record reveal).
+                        let slot = records::Slot::new("password", &mut r.password, &mut r.password_versions);
+                        let reveal = Some(&mut self.reveal_all);
+                        credential_field(ui, slot, &r.id, reveal, w, &mut copy_pw, &mut copy_plain);
                         ui.end_row();
                         ui.label("URL");
                         ui.horizontal(|ui| {
@@ -435,14 +417,14 @@ impl GuiApp {
         }
         // A pointer click on a list row (`select`) wins over keyboard nav. But a keyboard
         // arrow (`nav_target`) CAN land in the same egui frame as a button click (events
-        // are batched per repaint), and the deferred actions below (Delete, confirm/cancel,
-        // Generate) were captured against the CURRENTLY shown record. Applying a same-frame
-        // nav swap first would retarget them at the NEIGHBOR — e.g. deleting or regenerating
-        // the wrong account. So suppress the keyboard nav whenever a record-targeted action
+        // are batched per repaint), and the deferred actions below (Delete, confirm or
+        // cancel) were captured against the CURRENTLY shown record. Applying a same-frame
+        // nav swap first would retarget them at the NEIGHBOR — e.g. deleting the wrong
+        // account. So suppress the keyboard nav whenever a record-targeted action
         // is pending this frame; a click (`select`) cannot co-occur with another button
         // click (one pointer), so it is always safe to honor.
         let record_action_pending =
-            new || !matches!(action, FormAction::None) || confirm_delete || cancel_delete || generate;
+            new || !matches!(action, FormAction::None) || confirm_delete || cancel_delete;
         if !record_action_pending {
             select = select.or(nav_target);
         }
@@ -463,19 +445,6 @@ impl GuiApp {
         // the capacity is sufficient, so this is cheap to call each frame.
         if let Some(r) = self.edit_account.as_mut() {
             presize_secret(&mut r.password);
-        }
-        if generate
-            && let Some(r) = self.edit_account.as_mut()
-        {
-            // Wipe the previous candidate's bytes before dropping it: a plain
-            // `String` reassignment frees the old buffer WITHOUT zeroizing, leaving a
-            // prior password in freed heap. `.unwrap_or_default()` yields the new
-            // password on success or an empty string on the (unexpected) error case.
-            r.password.zeroize();
-            r.password = password::generate(&GenOptions::default()).unwrap_or_default();
-            // Reveal is global-only now: turn on "reveal all" so the just-generated
-            // password is visible (the per-record reveal that used to do this is gone).
-            self.reveal_all = true;
         }
         if let Some(pw) = copy_pw {
             // `pw` is moved into the call and wiped when it drops there.

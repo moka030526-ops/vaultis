@@ -119,8 +119,9 @@ Vault
 │                                     //         linked_accounts (Account record ids — see
 │                                     //         docs/ASSET_ACCOUNT_LINKS.md)
 ├── accounts:      Vec<Account>       // Tab 4: title, account_type, subtype, owner, username, password, url, closed_as_of, description, review
+│                                     //   (username and password each with `*_versions`: date + earlier values, §9.4)
 ├── real_estate:   Vec<RealEstate>    // Tab 5: address, ownership, taxes, hoa, income/financing/payment account,
-│                                     //   financing_balance, 4 portal logins (mgmt/insurance/HOA/tax: url+username+password+comment),
+│                                     //   financing_balance, 4 portal logins (mgmt/insurance/HOA/tax: url+username+password+comment, with `*_versions` as above),
 │                                     //   comments, documents (doc ids; folder real-estate/<address>/)
 ├── tax_filings:   Vec<TaxFiling>     // Tab 6: owner, year, notes, documents (doc ids)
 ├── general_documents: Vec<GeneralDocument> // Tab 7: title, description, file (one doc id)
@@ -638,6 +639,10 @@ crash at any point leaves the old, consistent vault plus harmless unreferenced b
 (reclaimed by the next `compact --volume`). A fail-closed `referenced⊆stored` check runs
 in-memory just before the save, so a buggy plan refuses to commit rather than brick the vault.
 
+**Open forms.** Applying is refused while a form holds unsaved edits, and refreshes every
+form afterwards, as compacting does. A form left with the pre-merge record would write it
+back over the merged one on its next Save.
+
 **Untrusted source + R-8 safety.** The source vault is opened with its own two passwords via
 the normal `OpenVault::open_read_only` path (inheriting AEAD verification, the consistency
 check, `RekeyPending` handling, and `O_NOFOLLOW` blob reads). Its `updated_at`, blob ids,
@@ -981,6 +986,18 @@ rest, and (b) history lives only inside the vault. The risk is that a previously
 leaked/rotated password remains readable to anyone who can already open the
 vault. If you rotate a password specifically because it leaked, be aware the old
 value is still stored in that entry's history.
+
+Separately from the history, each username and password (Accounts, and the four Real
+Estate portals) has a `Versions` field beside it (`records/versions.rs`): the date of the
+latest value, and the earlier values with theirs, newest first. The record's own field
+always holds the latest value, so nothing else had to learn about versions. They are
+`#[serde(default)]` fields, so the format stays v4. A value saved before they existed is
+dated from its history, in memory, at every open. Two consequences:
+
+- *Trim edit history* does not touch them, so a password kept there outlives a full trim.
+  Only deleting the record removes it.
+- A cross-vault merge takes the newer record whole, its versions included: the lists of
+  the two copies are not combined.
 
 ### 9.5 No automatic format migration
 Format v1 prototype files are not auto-upgraded to v2. If a v1 file exists, the

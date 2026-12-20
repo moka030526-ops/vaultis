@@ -314,6 +314,23 @@ fn asset_title_diffs_trims_and_round_trips() {
     assert_eq!(list[0].title, "Vanguard IRA");
 }
 
+/// A history entry is written into one buffer that never grows: growing would free a copy
+/// of the password unwiped (`tests/memory_residue.rs` looks for that copy in memory).
+#[test]
+fn a_history_entry_never_outgrows_its_buffer() {
+    let longest = (0..=0x10FFFF).filter_map(char::from_u32).map(|c| {
+        let escaped = format!("{:?}", c.to_string()).len() - 2;
+        escaped.div_ceil(c.len_utf8())
+    });
+    assert_eq!(longest.max(), Some(6), "the factor `track` sizes for");
+
+    let mut out = Vec::new();
+    let worst = "\u{7f}".repeat(50);
+    track(&mut out, 1, "password", &worst, &worst[1..]);
+    let full = "password".len() + 6 * (worst.len() * 2 - 1) + 10;
+    assert_eq!((out[0].detail.len(), out[0].detail.capacity()), (full, full));
+}
+
 #[test]
 fn history_display_detail_masks_password_values_only() {
     // A real password change entry, as `track` would format it.
@@ -1830,6 +1847,7 @@ fn every_record_type_is_fully_wiped_by_zeroize() {
     }
     let s = || "SENTINEL".to_string();
     let hist = || vec![Change::new("updated", "password: \"old\" -> \"new\"".into())];
+    let versions = || Versions { at: 5, older: vec![DatedValue { at: 3, value: s() }], unsaved: Some(1) };
 
     let mut ins = Instruction::default();
     ins.id = s(); ins.title = s(); ins.description = s();
@@ -1852,6 +1870,7 @@ fn every_record_type_is_fully_wiped_by_zeroize() {
     acc.id = s(); acc.title = s(); acc.account_type = s(); acc.account_subtype = s();
     acc.owner = s(); acc.username = s(); acc.password = s(); acc.description = s();
     acc.url = s(); acc.closed_as_of = s(); acc.review = true;
+    for v in acc.slots() { *v.versions = versions(); }
     acc.created_at = 7; acc.updated_at = 9; acc.history = hist();
     assert_wiped(acc, "Account");
 
@@ -1867,6 +1886,7 @@ fn every_record_type_is_fully_wiped_by_zeroize() {
     re.tax_portal_url = s(); re.tax_portal_username = s();
     re.tax_portal_password = s(); re.tax_portal_comment = s();
     re.comments = s(); re.documents = vec![s(), s()];
+    for v in re.slots() { *v.versions = versions(); }
     re.created_at = 7; re.updated_at = 9; re.history = hist();
     assert_wiped(re, "RealEstate");
 
@@ -2194,4 +2214,200 @@ fn zakat_remaining_is_none_when_not_finite() {
     z.amount_due = "1e300".into();
     z.amount_paid = "0".into();
     assert_eq!(z.remaining(), Some(1e300));
+}
+
+// --- Earlier usernames and passwords ------------------------------------------
+
+/// A saved account whose password "pw1" was created at 200.
+fn saved_account() -> Vec<Account> {
+    let mut a = Account::new().unwrap();
+    a.password = "pw1".into();
+    a.password_versions.at = 200;
+    a.history = vec![Change { at: 100, action: "created".into(), detail: "x".into() }];
+    vec![a]
+}
+
+/// One edit of the first record, saved.
+fn edit(list: &mut Vec<Account>, f: impl FnOnce(&mut Account)) {
+    let mut rec = list[0].clone();
+    f(&mut rec);
+    rec.trim_fields();
+    upsert(list, rec);
+}
+
+fn create_password(a: &mut Account, new: &str) {
+    a.slots()[1].create(new.into());
+}
+
+fn earlier(a: &Account) -> Vec<(i64, &str)> {
+    a.password_versions.older.iter().map(|d| (d.at, d.value.as_str())).collect()
+}
+
+#[test]
+fn creating_a_value_keeps_the_previous_one_with_its_date() {
+    let mut list = saved_account();
+    edit(&mut list, |a| {
+        create_password(a, "candidate");
+        create_password(a, "pw2"); // again before saving: replaces the candidate
+    });
+    assert_eq!(list[0].password, "pw2");
+    assert_eq!(earlier(&list[0]), [(200, "pw1")]);
+    let at = list[0].password_versions.at;
+    assert!(at > 200, "dated when saved");
+    assert!(list[0].username_versions.is_empty(), "the other field is untouched");
+
+    edit(&mut list, |a| create_password(a, "pw3"));
+    assert_eq!(earlier(&list[0]), [(at, "pw2"), (200, "pw1")], "newest first");
+}
+
+#[test]
+fn a_new_value_left_blank_is_undone_on_save() {
+    for blank in ["", "  "] {
+        let mut list = saved_account();
+        edit(&mut list, |a| {
+            create_password(a, "candidate");
+            create_password(a, blank);
+        });
+        assert_eq!(list[0].password, "pw1");
+        assert_eq!(list[0].password_versions, saved_account()[0].password_versions);
+        assert_eq!(list[0].history.len(), 1, "nothing changed, so nothing is logged");
+    }
+    // `upsert` alone undoes it too: attaching a document saves the form without trimming it.
+    let mut list = saved_account();
+    let mut rec = list[0].clone();
+    create_password(&mut rec, "  ");
+    upsert(&mut list, rec);
+    assert_eq!(list[0].password, "pw1");
+}
+
+/// With no latest value there is nothing to keep, so there is nothing to undo either: an
+/// earlier value must not come back as the latest one.
+#[test]
+fn clearing_a_new_value_that_replaced_nothing_brings_no_earlier_value_back() {
+    let mut list = saved_account();
+    edit(&mut list, |a| create_password(a, "pw2"));
+    edit(&mut list, |a| a.password.clear());
+    assert_eq!(list[0].password_versions.at, 0, "no value, no date");
+    edit(&mut list, |a| {
+        create_password(a, "pw3");
+        a.password.clear();
+    });
+    assert_eq!(list[0].password, "");
+    assert_eq!(earlier(&list[0]), [(200, "pw1")]);
+}
+
+#[test]
+fn typing_over_the_latest_value_keeps_its_date_and_adds_no_earlier_value() {
+    let mut list = saved_account();
+    edit(&mut list, |a| a.password = "fixed".into());
+    edit(&mut list, |a| a.password = "fixed again".into());
+    assert_eq!(list[0].password_versions, saved_account()[0].password_versions);
+}
+
+/// Both passwords entered in one go, in a new record and in a saved one that had none: each
+/// is dated by that save, not by the record's creation and not "not recorded".
+#[test]
+fn values_entered_in_one_edit_are_dated_when_it_is_saved() {
+    let mut saved = saved_account();
+    edit(&mut saved, |a| a.password.clear());
+    for mut list in [saved, Vec::new()] {
+        let mut rec = list.first().cloned().unwrap_or_else(|| Account::new().unwrap());
+        rec.password = "older".into();
+        create_password(&mut rec, "newer");
+        upsert(&mut list, rec);
+        let v = &list[0].password_versions;
+        assert!(v.at > 200);
+        assert_eq!(earlier(&list[0]), [(v.at, "older")]);
+    }
+}
+
+#[test]
+fn blank_text_is_never_kept_as_an_earlier_value() {
+    let mut list = saved_account();
+    edit(&mut list, |a| {
+        a.password = "  ".into();
+        create_password(a, "pw2");
+    });
+    assert!(earlier(&list[0]).is_empty());
+}
+
+#[test]
+fn values_saved_without_a_date_take_it_from_the_history() {
+    let change = |at, detail: &str| Change { at, action: "updated".into(), detail: detail.into() };
+    let mut v = Vault::default();
+    v.accounts = saved_account();
+    v.accounts[0].username = "jane".into();
+    v.accounts[0].password_versions.at = 0;
+    v.accounts[0].history.extend([
+        change(300, "password: \"pw0\" -> \"pw1\""),
+        change(400, "title: \"password: a\" -> \"b\""),
+        change(500, "password_hint: \"a\" -> \"b\""),
+    ]);
+    let mut trimmed = v.accounts[0].clone();
+    trimmed.history.clear();
+    let mut bad_clock = trimmed.clone();
+    bad_clock.history = vec![Change { at: 0, action: "created".into(), detail: String::new() }];
+    let mut dated = trimmed.clone();
+    dated.password_versions.at = 7;
+    v.accounts.extend([trimmed, bad_clock, dated]);
+    let mut re = RealEstate::new().unwrap();
+    re.hoa_password = "x".into();
+    re.history = vec![change(600, "hoa_password: \"\" -> \"x\""), change(700, "insurance_password: \"y\" -> \"\"")];
+    v.real_estate.push(re);
+
+    date_values(&mut v);
+    let a = &v.accounts;
+    assert_eq!(a[0].password_versions.at, 300, "its last change");
+    assert_eq!(a[0].username_versions.at, 100, "never changed: the record's creation");
+    assert_eq!(a[0].history.len(), 4, "the history is left as it was");
+    assert_eq!(a[1].password_versions.at, NOT_RECORDED);
+    assert_eq!(a[2].password_versions.at, NOT_RECORDED, "0 would read as not saved yet");
+    assert_eq!(a[3].password_versions.at, 7, "a stored date stays");
+    assert_eq!(v.real_estate[0].hoa_password_versions.at, 600);
+    assert!(v.real_estate[0].insurance_password_versions.is_empty(), "no value, no date");
+
+    // A value whose date is not known stays that way when it is corrected or replaced.
+    let mut list = vec![v.accounts[1].clone()];
+    edit(&mut list, |a| a.password = "fixed".into());
+    assert_eq!(list[0].password_versions.at, NOT_RECORDED);
+    edit(&mut list, |a| create_password(a, "pw2"));
+    assert_eq!(earlier(&list[0]), [(NOT_RECORDED, "fixed")]);
+}
+
+#[test]
+fn versions_are_stored_and_trimmed_with_the_record() {
+    assert!(!serde_json::to_string(&Account::new().unwrap()).unwrap().contains("_versions"), "nothing until needed");
+    let mut a = saved_account().remove(0);
+    create_password(&mut a, "pw2");
+    a.password_versions.older[0].value = " pw1 ".into();
+    assert!(a.trim_fields());
+    assert!(!a.trim_fields());
+    let back: Account = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+    assert_eq!(earlier(&back), [(200, "pw1")]);
+    assert_eq!(a.password_versions.unsaved, Some(0));
+    assert_eq!(back.password_versions.unsaved, None, "what belongs to the edit is never stored");
+}
+
+/// Every slot names its own field (the name is what finds a value's date in the history)
+/// and holds that field's own versions.
+#[test]
+fn slots_match_the_fields_they_name() {
+    fn check<R: Record + serde::Serialize>(rec: R, n: usize) {
+        let mut e = rec.clone();
+        assert_eq!(e.slots().len(), n);
+        for i in 0..n {
+            let mut e = rec.clone();
+            *e.slots()[i].value = "x".into();
+            let field = e.slots()[i].field;
+            let diff = rec.diff(&e, 1);
+            assert_eq!(diff.len(), 1);
+            assert!(diff[0].detail.starts_with(&format!("{field}: ")), "{field}: {}", diff[0].detail);
+            e.slots()[i].create("y".into());
+            let json = serde_json::to_value(&e).unwrap();
+            assert_eq!(json[field], "y");
+            assert_eq!(json[format!("{field}_versions")]["older"][0]["value"], "x");
+        }
+    }
+    check(Account::new().unwrap(), 2);
+    check(RealEstate::new().unwrap(), 8);
 }

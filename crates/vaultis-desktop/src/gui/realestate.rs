@@ -30,7 +30,6 @@ impl GuiApp {
             });
         });
         ui.add_space(6.0);
-        let reveal = self.re_reveal_all;
         let writable = self.writable;
         let mut new = false;
         let mut select = None;
@@ -65,10 +64,18 @@ impl GuiApp {
                         text_row(ui, "Payment account", &mut r.payment_account, writable);
                     });
 
-                    portal_section(ui, "Property Management portal", &mut r.property_mgmt_url, &mut r.property_mgmt_username, &mut r.property_mgmt_password, &mut r.property_mgmt_comment, reveal, writable, &mut copy_pw, &mut copy_plain);
-                    portal_section(ui, "Insurance portal", &mut r.insurance_url, &mut r.insurance_username, &mut r.insurance_password, &mut r.insurance_comment, reveal, writable, &mut copy_pw, &mut copy_plain);
-                    portal_section(ui, "HOA portal", &mut r.hoa_url, &mut r.hoa_username, &mut r.hoa_password, &mut r.hoa_comment, reveal, writable, &mut copy_pw, &mut copy_plain);
-                    portal_section(ui, "Tax portal", &mut r.tax_portal_url, &mut r.tax_portal_username, &mut r.tax_portal_password, &mut r.tax_portal_comment, reveal, writable, &mut copy_pw, &mut copy_plain);
+                    let user = records::Slot::new("property_mgmt_username", &mut r.property_mgmt_username, &mut r.property_mgmt_username_versions);
+                    let pass = records::Slot::new("property_mgmt_password", &mut r.property_mgmt_password, &mut r.property_mgmt_password_versions);
+                    portal_section(ui, "Property Management portal", &r.id, &mut r.property_mgmt_url, user, pass, &mut r.property_mgmt_comment, &mut self.re_reveal_all, writable, &mut copy_pw, &mut copy_plain);
+                    let user = records::Slot::new("insurance_username", &mut r.insurance_username, &mut r.insurance_username_versions);
+                    let pass = records::Slot::new("insurance_password", &mut r.insurance_password, &mut r.insurance_password_versions);
+                    portal_section(ui, "Insurance portal", &r.id, &mut r.insurance_url, user, pass, &mut r.insurance_comment, &mut self.re_reveal_all, writable, &mut copy_pw, &mut copy_plain);
+                    let user = records::Slot::new("hoa_username", &mut r.hoa_username, &mut r.hoa_username_versions);
+                    let pass = records::Slot::new("hoa_password", &mut r.hoa_password, &mut r.hoa_password_versions);
+                    portal_section(ui, "HOA portal", &r.id, &mut r.hoa_url, user, pass, &mut r.hoa_comment, &mut self.re_reveal_all, writable, &mut copy_pw, &mut copy_plain);
+                    let user = records::Slot::new("tax_portal_username", &mut r.tax_portal_username, &mut r.tax_portal_username_versions);
+                    let pass = records::Slot::new("tax_portal_password", &mut r.tax_portal_password, &mut r.tax_portal_password_versions);
+                    portal_section(ui, "Tax portal", &r.id, &mut r.tax_portal_url, user, pass, &mut r.tax_portal_comment, &mut self.re_reveal_all, writable, &mut copy_pw, &mut copy_plain);
 
                     ui.separator();
                     ui.label("Comments");
@@ -258,11 +265,12 @@ impl GuiApp {
 fn portal_section(
     ui: &mut egui::Ui,
     title: &str,
+    record_id: &str,
     url: &mut String,
-    username: &mut String,
-    password: &mut String,
+    username: records::Slot<'_>,
+    password: records::Slot<'_>,
     comment: &mut String,
-    reveal: bool,
+    reveal: &mut bool,
     writable: bool,
     copy_pw: &mut Option<Zeroizing<String>>,
     copy_plain: &mut Option<String>,
@@ -276,23 +284,11 @@ fn portal_section(
         ui.add_space(4.0);
         egui::Grid::new(title).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             text_row_with_copy(ui, "URL", url, writable, copy_plain);
-            text_row_with_copy(ui, "Username", username, writable, copy_plain);
+            ui.label("Username");
+            credential_field(ui, username, record_id, None, writable, copy_pw, copy_plain);
+            ui.end_row();
             ui.label("Password");
-            ui.horizontal(|ui| {
-                // The password field reserves room for TWO buttons on the Accounts tab
-                // (generate + copy) but only one here, matching the URL/username rows above.
-                // `title` is unique per portal (Property Mgmt / Insurance / HOA / Tax), so
-                // it is a valid per-field id salt for the secret-field hardening. Copy stays
-                // available read-only (it is a read, not an edit).
-                secret_text_edit(ui, title, password, reveal, writable, fit_with_buttons(ui, 260.0, 1), copy_pw);
-                if ui
-                    .button("📋")
-                    .on_hover_text("Copy to the clipboard (cleared automatically after 15 seconds)")
-                    .clicked()
-                {
-                    *copy_pw = Some(Zeroizing::new(password.clone()));
-                }
-            });
+            credential_field(ui, password, record_id, Some(reveal), writable, copy_pw, copy_plain);
             ui.end_row();
         });
         ui.add_space(2.0);
