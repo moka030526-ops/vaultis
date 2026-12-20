@@ -12,9 +12,15 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
-The vault format stays v4 and older vaults open unchanged. This must be released under a
-new version number: that is what makes 0.6.0 and later refuse to write to a vault that
-holds earlier values, which they would drop. 0.5.0 and earlier have no such check.
+## [0.9.0] — 2026-12-20
+
+Logins can keep several usernames and passwords, each with its date, and two bugs present in
+every earlier release are fixed. The vault format (v4), the crypto and the key-derivation
+paths are unchanged from 0.8.1. 0.9.0 opens older vaults and takes the usual safety copy
+before its first change. 0.6.0 to 0.8.1 read a vault saved by 0.9.0 but will not write to
+it. **0.5.0 and earlier have no such check:** editing the vault with one of them drops the
+earlier usernames and passwords. Audited in `docs/AUDIT_2026-12-16.md` and
+`docs/AUDIT_2026-12-16_deep.md`.
 
 ### Added
 
