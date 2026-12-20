@@ -12,6 +12,10 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+### Changed
+
+- **`scripts/release.sh` is now `scripts/publish_vaultis.sh`.** Only the name changed.
+
 ## [0.9.0] — 2026-12-20
 
 Logins can keep several usernames and passwords, each with its date, and two bugs present in
@@ -844,7 +848,7 @@ Windows a toolchain is not enough — see "Windows binaries are now built in CI"
   happens there, once. CI also gained a real Windows **build** job; the old one only
   `cargo check`ed from Ubuntu, which never links, and is why four consecutive link-time
   failures reached users instead of CI.
-- **[`scripts/release.sh`](scripts/release.sh)** — cuts a release by pushing the tag, after
+- **[`scripts/release.sh`](scripts/publish_vaultis.sh)** — cuts a release by pushing the tag, after
   checking the things that have to be true first: the tree is clean and identical to
   `origin`, the tag is new, the tag matches the crate version (nothing in the build reads
   the tag, so those drift silently), and the changelog has a section for it. Refuses a

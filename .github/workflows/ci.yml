@@ -109,7 +109,7 @@ jobs:
       # `fuzz/` is a DETACHED workspace with its own lockfile recording the path
       # dependency's version, so a release bump never reaches it and the next
       # `cargo fuzz build` rewrites it — dirtying the tree mid-audit or mid-release.
-      # Audit 2026-07-29 round 2 (L-3) put a warning in scripts/release.sh, but the
+      # Audit 2026-07-29 round 2 (L-3) put a warning in scripts/publish_vaultis.sh, but the
       # three releases after it were cut without running that script and the lockfile
       # still said 0.2.4 at 0.2.7 (audit 2026-08-03, A-3). A check that runs on every
       # push does not depend on which path a release took.

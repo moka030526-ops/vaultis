@@ -738,7 +738,7 @@ if ($Tag) { $Tag = $Tag.Trim() }
 
 if ($Tag) {
     # This value is about to become part of a URL, so it is validated against the
-    # shape release.sh actually produces rather than escaped and hoped for. Anything
+    # shape publish_vaultis.sh actually produces rather than escaped and hoped for. Anything
     # else -- a path traversal, a query string, a second URL -- is refused outright
     # instead of being sent to api.github.com to see what happens.
     if ($Tag -notmatch '^v?[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$') {

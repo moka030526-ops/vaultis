@@ -436,7 +436,7 @@ pub fn discover_vaults(root: &str) -> VaultScan {
 }
 
 /// This build's identity: the program name plus the `vaultis` crate version.
-/// `scripts/release.sh` requires the release tag to match this crate's version, so this
+/// `scripts/publish_vaultis.sh` requires the release tag to match this crate's version, so this
 /// line names exactly one published build.
 pub const VERSION_LINE: &str = concat!("vaultis ", env!("CARGO_PKG_VERSION"));
 

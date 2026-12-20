@@ -30,7 +30,7 @@ fn version_and_help_are_answered_without_opening_a_vault() {
         let out = Command::new(app()).arg(flag).output().expect("run --version");
         assert!(out.status.success(), "{flag} must exit 0");
         // Exactly one line: what a bug report gets pasted from, and what
-        // scripts/release.sh's tag/crate-version check makes meaningful.
+        // scripts/publish_vaultis.sh's tag/crate-version check makes meaningful.
         assert_eq!(
             String::from_utf8_lossy(&out.stdout).trim(),
             concat!("vaultis ", env!("CARGO_PKG_VERSION")),

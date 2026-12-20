@@ -2,8 +2,8 @@
 #
 # Cut a vaultis release. The binaries are built and published by CI, not here.
 #
-#   scripts/release.sh [VERSION] [--dry-run] [--yes] [--no-watch]
-#                      [--allow-prerelease]
+#   scripts/publish_vaultis.sh [VERSION] [--dry-run] [--yes] [--no-watch]
+#                              [--allow-prerelease]
 #
 # A release IS a tag push: .github/workflows/release.yml fires on `v*`, builds the
 # Windows, macOS and Linux packages on GitHub's runners, and publishes them, each with

@@ -84,6 +84,6 @@ copy. So:
   local copy into the sandbox before running it.
 * Local edits to anything that ends up *inside the release* -- the binaries,
   `packaging\windows\make-shortcuts.ps1`, the icons -- are **not**. Those come from the
-  last release, so cut one (`scripts/release.sh`, which pushes the tag that triggers
+  last release, so cut one (`scripts/publish_vaultis.sh`, which pushes the tag that triggers
   `.github/workflows/release.yml`) before testing them here.
 * If there is no published release at all, the run fails at the lookup step.

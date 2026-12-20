@@ -601,7 +601,7 @@ new records file, leftover document partitions from the old one — would not op
 > on the machine being set up could not be made to work unattended: every Rust
 > toolchain rustup can install by itself fails to *link* on a clean Windows box, and
 > the alternative was a multi-gigabyte Visual Studio download mid-install. Cut a
-> release with [`scripts/release.sh`](scripts/release.sh), which runs the pre-flight
+> release with [`scripts/publish_vaultis.sh`](scripts/publish_vaultis.sh), which runs the pre-flight
 > checks and then pushes the tag that triggers it.
 >
 > The release is **not code-signed yet**, so the checksum proves the download arrived
