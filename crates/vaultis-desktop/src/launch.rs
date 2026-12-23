@@ -523,6 +523,43 @@ pub fn resolve_interactive(args: &[String]) -> Result<Interactive, String> {
     Ok(Interactive::Open { path, writable })
 }
 
+/// The error when Linux has no driver that draws on the processor.
+pub(crate) const NO_PROCESSOR_DRAWING: &str = "no graphics driver that draws on the processor was found";
+
+/// The message for a window that could not be opened: what went wrong and what to do about
+/// it where the cause is known, with the original error (`detail`) last. `user` is the
+/// account the app runs as.
+pub(crate) fn explain_window_error(detail: &str, user: Option<&str>) -> String {
+    let help = if detail.contains("Failed to open connection to X server") {
+        let user = user.filter(|u| !u.is_empty()).unwrap_or("ACCOUNT");
+        format!(
+            "could not open a window: the desktop did not accept the connection.\n\n\
+             This usually means the app was started from a different account than the one\n\
+             signed in to the desktop (after `su` or `sudo`, for example). Either:\n  \
+             - start it from the account that is signed in to the desktop, or\n  \
+             - in a terminal of that account, allow this one to open windows:\n      \
+             xhost +SI:localuser:{user}\n    \
+             and when finished, take that back (it lets {user} see and control other apps):\n      \
+             xhost -SI:localuser:{user}\n\n\
+             If it is the same account, check that the desktop named by DISPLAY is running."
+        )
+    } else if detail.contains("WAYLAND_DISPLAY") && detail.contains("DISPLAY is set") {
+        "could not open a window: no desktop was found.\n\n\
+         vaultis needs a graphical desktop. Start it from a terminal on the desktop itself,\n\
+         not from a text console or a plain SSH session."
+            .to_string()
+    } else if detail.contains(NO_PROCESSOR_DRAWING) {
+        "could not open a window: a system package is missing.\n\n\
+         On Linux vaultis draws on the processor, never on the graphics card, and needs Mesa's\n\
+         software drivers for that. On Ubuntu or Debian, install them with:\n    \
+         sudo apt install libgl1-mesa-dri mesa-vulkan-drivers"
+            .to_string()
+    } else {
+        "could not open a window.".to_string()
+    };
+    format!("{help}\n\nDetails: {detail}")
+}
+
 #[cfg(test)]
 #[path = "launch_tests.rs"]
 mod tests;

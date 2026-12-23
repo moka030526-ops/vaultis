@@ -79,6 +79,7 @@ pub fn run(path: std::path::PathBuf, writable: bool) -> anyhow::Result<()> {
             // platform default, so a bad asset can never stop the window opening.
             .with_icon(window_icon().unwrap_or_default())
             .with_app_id(app_id(writable)),
+        wgpu_options: graphics_options(),
         ..Default::default()
     };
     eframe::run_native(
@@ -102,7 +103,42 @@ pub fn run(path: std::path::PathBuf, writable: bool) -> anyhow::Result<()> {
             Ok(Box::new(GuiApp::new(path, writable)))
         }),
     )
-    .map_err(|e| anyhow::anyhow!("GUI error: {e}"))
+    .map_err(|e| {
+        let user = std::env::var("USER").ok();
+        anyhow::anyhow!(crate::launch::explain_window_error(&e.to_string(), user.as_deref()))
+    })
+}
+
+/// How the window is drawn. On Linux that is always on the processor, never on a graphics card:
+/// a card's driver can leave the window black without reporting any error (seen with Vulkan on
+/// an NVIDIA card), and the processor is fast enough for forms and text. `WGPU_BACKEND` (`gl`
+/// or `vulkan`) still chooses between the two processor drivers.
+fn graphics_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    let mut options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if cfg!(target_os = "linux")
+        && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_setup
+    {
+        setup.native_adapter_selector = Some(std::sync::Arc::new(|adapters, surface| {
+            adapters
+                .iter()
+                .filter(|a| surface.is_none_or(|s| a.is_surface_supported(s)))
+                .filter_map(|a| {
+                    let info = a.get_info();
+                    Some((draw_rank(info.backend, info.device_type)?, a))
+                })
+                .min_by_key(|(rank, _)| *rank)
+                .map(|(_, a)| a.clone())
+                .ok_or_else(|| crate::launch::NO_PROCESSOR_DRAWING.to_string())
+        }));
+    }
+    options
+}
+
+/// The order in which ways to draw are preferred on Linux, lowest first: OpenGL, then Vulkan.
+/// `None` is one that is never used: anything but the processor.
+fn draw_rank(backend: eframe::wgpu::Backend, device: eframe::wgpu::DeviceType) -> Option<u8> {
+    use eframe::wgpu::{Backend, DeviceType};
+    (device == DeviceType::Cpu).then_some(if backend == Backend::Gl { 0 } else { 1 })
 }
 
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]

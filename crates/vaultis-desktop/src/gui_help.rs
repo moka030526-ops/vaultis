@@ -1069,7 +1069,7 @@ pub(crate) const TOPICS: &[Topic] = &[
             Block::Sub("Earlier usernames and passwords"),
             Block::P(
                 "Every username and password can keep its earlier values, each with the date it was \
-                 created. The latest one is always shown first; when there are others, ◀ and ▶ under \
+                 created. The latest one is always shown first; when there are others, ◀ and ▶ by \
                  the field step through them, and 📋 copies the one you are looking at.",
             ),
             Block::Bullets(&[

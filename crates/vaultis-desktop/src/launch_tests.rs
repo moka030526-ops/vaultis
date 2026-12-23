@@ -492,3 +492,21 @@ fn nanos_for_test() -> String {
     let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     format!("{}-{n}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos())
 }
+
+#[test]
+fn a_window_that_cannot_open_is_explained() {
+    let refused = "winit EventLoopError: os error at mod.rs:788: Failed to open connection to X server";
+    let msg = explain_window_error(refused, Some("jane"));
+    assert!(msg.contains("different account") && msg.contains("xhost +SI:localuser:jane"), "{msg}");
+    assert!(msg.contains("xhost -SI:localuser:jane") && msg.ends_with(refused), "{msg}");
+    assert!(explain_window_error(refused, None).contains("localuser:ACCOUNT"));
+
+    let none = "os error: neither WAYLAND_DISPLAY nor WAYLAND_SOCKET nor DISPLAY is set.";
+    let msg = explain_window_error(none, None);
+    assert!(msg.contains("no desktop was found") && !msg.contains("xhost") && msg.ends_with(none), "{msg}");
+
+    let msg = explain_window_error(&format!("WGPU error: {NO_PROCESSOR_DRAWING}"), None);
+    assert!(msg.contains("mesa-vulkan-drivers") && msg.ends_with(NO_PROCESSOR_DRAWING), "{msg}");
+
+    assert_eq!(explain_window_error("no OpenGL", None), "could not open a window.\n\nDetails: no OpenGL");
+}

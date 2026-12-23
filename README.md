@@ -388,6 +388,16 @@ new ones). So after changing your passwords:
 - To restore an old backup, open it with the passwords it was made under; it will be
   an older copy (anything you changed since is not in it).
 
+## If the window does not open (Linux)
+
+On Linux vaultis draws its window on the processor, never on the graphics card, because some
+cards left it black. That needs Mesa's software drivers, which most desktops already have. On
+Ubuntu or Debian, install them with:
+
+```
+sudo apt install libgl1-mesa-dri mesa-vulkan-drivers
+```
+
 ## If something goes wrong (power loss, crash, disk full)
 
 vaultis is built so that a power cut, a forced shutdown, or a full disk **cannot

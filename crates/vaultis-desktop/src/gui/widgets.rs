@@ -913,9 +913,24 @@ pub(super) fn same_vault_path(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// One username or password: the value with 📋, and under it the ◀ ▶ control over its
-/// earlier values, the date the shown value was created and, when editing, the buttons that
-/// create a new one. Only the latest value can be edited. `reveal` is `None` for a username
+/// The label of a [`credential_field`], level with the value itself. A plain label would be
+/// centered on the whole grid row, and so sit too low when the details are under the value.
+pub(super) fn credential_label(ui: &mut egui::Ui, text: &str) {
+    let s = ui.spacing();
+    // The height of the value's line: its 📋 button is the tallest thing on it.
+    let line = (ui.text_style_height(&egui::TextStyle::Button) + 2.0 * s.button_padding.y).max(s.interact_size.y);
+    ui.vertical(|ui| {
+        ui.horizontal(|ui| {
+            ui.set_min_height(line);
+            ui.label(text);
+        });
+    });
+}
+
+/// One username or password: the value with 📋, then the ◀ ▶ control over its earlier
+/// values, the date the shown value was created and, when editing, the buttons that create a
+/// new one. All on one line where the pane is wide enough, else the details go under the
+/// value. Label it with [`credential_label`]. Only the latest value can be edited. `reveal` is `None` for a username
 /// (not a secret, and never random).
 pub(super) fn credential_field(
     ui: &mut egui::Ui,
@@ -934,13 +949,19 @@ pub(super) fn credential_field(
     let shown = view.filter(|(id, _)| id == record_id).map_or(0, |(_, i)| i.min(count - 1));
     let mut next = shown; // what the buttons ask for, shown from the next frame on
 
-    ui.vertical(|ui| {
+    // Room for the details beside the value, and the width from which they go there.
+    const DETAILS: f32 = 430.0;
+    const ONE_LINE: f32 = 660.0;
+    let one_line = ui.available_width() >= ONE_LINE;
+    let max_width = if one_line { (ui.available_width() - DETAILS).min(380.0) } else { 380.0 };
+
+    let add = |ui: &mut egui::Ui| {
         ui.horizontal(|ui| {
             let editable = writable && shown == 0;
             let value = if shown == 0 { &mut *slot.value } else { &mut slot.versions.older[shown - 1].value };
             // Copy is a read, so both 📋 stay available in read-only mode.
             if let Some(reveal) = reveal.as_deref() {
-                let width = fit_with_buttons(ui, 380.0, 1);
+                let width = fit_with_buttons(ui, max_width, 1);
                 secret_text_edit(ui, slot.field, value, *reveal, editable, width, copy_pw);
                 if ui
                     .button("📋")
@@ -951,13 +972,13 @@ pub(super) fn credential_field(
                     *copy_pw = Some(Zeroizing::new(value.clone()));
                 }
             } else {
-                field_singleline_with_buttons(ui, value, editable, 380.0, 1);
+                field_singleline_with_buttons(ui, value, editable, max_width, 1);
                 if ui.add_enabled(!value.is_empty(), egui::Button::new("📋")).on_hover_text("Copy").clicked() {
                     *copy_plain = Some(value.clone());
                 }
             }
         });
-        ui.horizontal_wrapped(|ui| {
+        let details = |ui: &mut egui::Ui| {
             if count > 1 {
                 if ui.add_enabled(shown > 0, egui::Button::new("◀").small()).on_hover_text("Newer").clicked() {
                     next -= 1;
@@ -973,9 +994,13 @@ pub(super) fn credential_field(
                 let date = match at {
                     0 => "when you save".to_string(),
                     ..0 => "not recorded".to_string(),
-                    _ => format_time(at),
+                    // The day is enough here; the exact time is on hover.
+                    _ => format_time(at).chars().take(10).collect(),
                 };
-                ui.label(egui::RichText::new(format!("Created: {date}")).weak().small());
+                let label = ui.label(egui::RichText::new(format!("Created: {date}")).weak().small());
+                if at > 0 {
+                    label.on_hover_text(format_time(at));
+                }
             }
             if writable {
                 // With no value yet there is nothing to keep: just type into the field.
@@ -1001,7 +1026,17 @@ pub(super) fn credential_field(
                     next = 0;
                 }
             }
-        });
-    });
+        };
+        if one_line {
+            details(ui);
+        } else {
+            ui.horizontal_wrapped(details);
+        }
+    };
+    if one_line {
+        ui.horizontal(add);
+    } else {
+        ui.vertical(add);
+    }
     ui.data_mut(|d| d.insert_temp(view_id, (record_id.to_string(), next)));
 }

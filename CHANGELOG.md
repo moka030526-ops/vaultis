@@ -15,6 +15,14 @@ The full, per-finding security write-up for the hardening work below lives in
 ### Changed
 
 - **`scripts/release.sh` is now `scripts/publish_vaultis.sh`.** Only the name changed.
+- **Username and Password labels line up with their values.** In a wide window the earlier-value
+  controls, the date and the Create buttons are on the same line too. The date shows the day;
+  hover for the time.
+- **Linux: the window is always drawn on the processor, never on the graphics card.** With some
+  cards it stayed black. This needs Mesa's software drivers, which most desktops already have;
+  without them the app says which packages to install.
+- **A window that cannot open is explained.** Starting the app from an account the desktop does
+  not accept, or with no desktop at all, now says so and what to do, not just the raw error.
 
 ## [0.9.0] — 2026-12-20
 

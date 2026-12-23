@@ -339,11 +339,11 @@ impl GuiApp {
                         ui.label("Owner");
                         field_singleline(ui, &mut r.owner, w, 420.0);
                         ui.end_row();
-                        ui.label("Username");
+                        credential_label(ui, "Username");
                         let slot = records::Slot::new("username", &mut r.username, &mut r.username_versions);
                         credential_field(ui, slot, &r.id, None, w, &mut copy_pw, &mut copy_plain);
                         ui.end_row();
-                        ui.label("Password");
+                        credential_label(ui, "Password");
                         // Masked unless the single global "reveal all" toggle is on (there is
                         // no per-record reveal).
                         let slot = records::Slot::new("password", &mut r.password, &mut r.password_versions);

@@ -3884,6 +3884,65 @@ fn only_the_latest_value_can_be_edited_and_only_in_edit_mode() {
     }
 }
 
+/// Linux draws on the processor only, whatever graphics cards there are.
+#[test]
+fn drawing_never_uses_a_graphics_card() {
+    use eframe::wgpu::{Backend::{Gl, Vulkan}, DeviceType::{Cpu, DiscreteGpu, IntegratedGpu, Other, VirtualGpu}};
+
+    for backend in [Gl, Vulkan] {
+        for device in [DiscreteGpu, IntegratedGpu, VirtualGpu, Other] {
+            assert_eq!(draw_rank(backend, device), None, "{backend:?} {device:?}");
+        }
+    }
+    assert!(draw_rank(Gl, Cpu).unwrap() < draw_rank(Vulkan, Cpu).unwrap());
+}
+
+/// The Username and Password labels are level with their values, and in a wide window the
+/// date is on that line too.
+#[test]
+fn credential_labels_are_level_with_their_values() {
+    use egui_kittest::{kittest::Queryable, Harness};
+
+    let (mut app, path) = app_unlocked("level");
+    app.tab = Tab::Accounts;
+    app.reveal_all = true;
+    let mut a = Account::new().unwrap();
+    for (slot, value) in a.slots().into_iter().zip(["the-user", "the-pw"]) {
+        *slot.value = value.into();
+        slot.versions.at = 1;
+        slot.versions.older = vec![records::DatedValue { at: 1, value: "old".into() }];
+    }
+    app.edit_account = Some(a);
+    let app = std::cell::RefCell::new(app);
+    for (width, one_line) in [(800.0, false), (1000.0, false), (1900.0, true)] {
+        for writable in [true, false] {
+            app.borrow_mut().writable = writable;
+            let mut h = Harness::builder()
+                .with_size(egui::vec2(width, 900.0))
+                .with_max_steps(64)
+                .build_ui(|ui| app.borrow_mut().render(ui));
+            h.run();
+            for (i, (label, value)) in [("Username", "the-user"), ("Password", "the-pw")].into_iter().enumerate() {
+                let case = format!("{label}, width {width}, writable {writable}");
+                let want = h.get_by_label(label).rect().center().y;
+                let mut nodes = h.query_all_by_value(value).chain(h.query_all_by_label(value));
+                let got = nodes.next().expect("the value is on show").rect().center().y;
+                assert!((want - got).abs() <= 1.5, "{case}: label at {want}, value at {got}");
+                let date = h.query_all_by_label("Created: 1970-01-01").nth(i).expect("a date").rect();
+                assert_eq!((date.center().y - want).abs() <= 3.0, one_line, "{case}: date at {date:?}");
+                if writable {
+                    let last = h.query_all_by_label("Create new").nth(i).unwrap().rect();
+                    assert!(last.right() <= width, "{case}: runs off the window");
+                }
+            }
+            if writable {
+                assert!(h.get_by_label("🎲 Create random").rect().right() <= width, "width {width}: runs off");
+            }
+        }
+    }
+    cleanup(&path);
+}
+
 /// The eight portal fields each show their own earlier values, in their own card.
 #[test]
 fn every_portal_field_steps_through_its_own_values() {

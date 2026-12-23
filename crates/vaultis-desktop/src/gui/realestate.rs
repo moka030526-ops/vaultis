@@ -284,10 +284,10 @@ fn portal_section(
         ui.add_space(4.0);
         egui::Grid::new(title).num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
             text_row_with_copy(ui, "URL", url, writable, copy_plain);
-            ui.label("Username");
+            credential_label(ui, "Username");
             credential_field(ui, username, record_id, None, writable, copy_pw, copy_plain);
             ui.end_row();
-            ui.label("Password");
+            credential_label(ui, "Password");
             credential_field(ui, password, record_id, Some(reveal), writable, copy_pw, copy_plain);
             ui.end_row();
         });
