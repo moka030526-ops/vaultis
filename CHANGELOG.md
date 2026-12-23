@@ -12,6 +12,11 @@ The full, per-finding security write-up for the hardening work below lives in
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-12-22
+
+Fixes a black window on some Linux computers and lines up the username and password fields.
+The vault format (v4), the crypto and the key-derivation paths are unchanged from 0.9.0.
+
 ### Changed
 
 - **`scripts/release.sh` is now `scripts/publish_vaultis.sh`.** Only the name changed.
